@@ -13,7 +13,8 @@ export function cleanText(value) {
 }
 
 // Manda un aviso al equipo. Devuelve 200 solo si el correo salió de verdad, 502 si lo rechazaron y 503 si falta configurar.
-export async function sendToTeam({ label, senderName, replyTo, subject, text }) {
+// Con waitMs no se espera más que eso, y si no alcanzó a confirmar cuenta como no enviado.
+export async function sendToTeam({ label, senderName, replyTo, subject, text, waitMs }) {
   const recipientList = (process.env.OWNER_EMAILS || '').split(',').map(item => item.trim()).filter(Boolean);
   if (!process.env.RESEND_API_KEY?.trim() || !recipientList.length) {
     console.error(`${label} not configured`);
@@ -21,7 +22,7 @@ export async function sendToTeam({ label, senderName, replyTo, subject, text }) 
   }
   try {
     const resend = new Resend(process.env.RESEND_API_KEY);
-    const { data, error } = await resend.emails.send({
+    const sending = resend.emails.send({
       from: `${senderName} <${senderAddress}>`,
       to: recipientList,
       // Si el correo no calza, la consulta sale igual y solo falta el botón Responder directo.
@@ -29,6 +30,9 @@ export async function sendToTeam({ label, senderName, replyTo, subject, text }) 
       subject,
       text
     });
+    let timer;
+    const late = waitMs && new Promise(resolve => { timer = setTimeout(resolve, waitMs, { error: { name: 'too_slow' } }); });
+    const { data, error } = await (late ? Promise.race([sending, late]) : sending).finally(() => clearTimeout(timer));
     // El servicio puede rechazar el envío sin lanzar una excepción.
     if (error || typeof data?.id !== 'string' || !data.id.trim()) {
       // El mensaje del proveedor puede traer correos, por eso solo se anota el tipo de falla.

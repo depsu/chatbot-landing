@@ -9,10 +9,12 @@ import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || path.join(os.homedir(), '.npm/_npx/6bcb61ec6d5aea22/node_modules/playwright-core'));
 const root = path.resolve(import.meta.dirname, '../public');
 const shots = path.resolve(import.meta.dirname, 'capturas'); fs.mkdirSync(shots, { recursive: true });
-let form = { s: 200, b: { ok: true } }; const down = { s: 500, b: { message: 'x' } }; let chat = down; let received = [];
+let form = { s: 200, b: { ok: true } }; const down = { s: 500, b: { message: 'x' } }; let chat = down; let received = []; let status = null; const on = { s: 200, b: { ok: true, active: true } };
 const server = http.createServer((q, r) => {
   const url = q.url.split('?')[0];
   if (url.startsWith('/api/')) {
+    // Al abrir, la página pregunta si el chat está encendido.
+    if (q.method === 'GET') { if (status === 'cuelga') return; r.writeHead(status.s, { 'content-type': 'application/json' }); return r.end(typeof status.b === 'string' ? status.b : JSON.stringify(status.b)); }
     let raw = ''; q.on('data', c => raw += c).on('end', () => {
       received.push([url, raw]);
       const a = url === '/api/send-contact-form' ? form : chat;
@@ -29,12 +31,12 @@ const base = `http://127.0.0.1:${server.address().port}`;
 let ok = 0, bad = 0;
 async function run(engine, name, size) {
   const browser = await engine.launch({ headless: true });
-  const t = async (label, f) => {
+  const t = async (label, f, start = on) => {
     const ctx = await browser.newContext({ viewport: size, serviceWorkers: 'block' });
     await ctx.route(u => !u.href.startsWith(base), x => x.abort());
     // La espera de 15 segundos se acorta para no alargar la prueba.
     await ctx.addInitScript(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 15000 ? 1200 : ms, ...a); });
-    const page = await ctx.newPage(); page.setDefaultTimeout(6000); received = []; chat = down;
+    const page = await ctx.newPage(); page.setDefaultTimeout(6000); received = []; chat = down; status = start;
     try { await page.goto(base, { waitUntil: 'domcontentloaded' }); await f(page); ok++; console.log('✅', name, label); }
     catch (e) { bad++; console.log('❌', name, label, String(e.message).split('\n')[0]); await page.screenshot({ path: `${shots}/falla-${name}-${bad}.png` }).catch(() => {}); }
     await ctx.close();
@@ -61,6 +63,15 @@ async function run(engine, name, size) {
   await t('falla y al segundo intento sale', async p => { form = { s: 502, b: { ok: false } }; await fill(p); await failed(p); form = { s: 200, b: { ok: true } }; await p.click('#contact-form button[type=submit]'); await p.waitForURL('**/gracias'); });
   await t('el servidor no contesta', async p => { form = 'cuelga'; await fill(p); await failed(p); });
   await t('chat caído lleva al formulario', async p => { await p.click('.chat-cta >> nth=0'); await p.fill('#user-input', 'Ana'); await p.click('#send-button'); const b = p.locator('#chat-messages .contact-shortcut'); await b.waitFor(); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${name}-chat.png` }); await b.click(); await p.waitForTimeout(350); await p.fill('#name', 'Ana'); await p.click('#name'); await p.fill('#user-input', 'otra').catch(() => {}); assert.equal(await p.locator('.contact-shortcut').count(), 1); });
+  for (const [label, start] of [['apagado', { s: 200, b: { ok: true, active: false } }], ['sin responder', 'cuelga'], ['con error', { s: 405, b: { message: 'x' } }], ['con una página', { s: 200, b: '<html>' }]])
+    await t(`chat ${label}, sus botones abren el formulario`, async p => {
+      for (const opener of ['.chat-cta >> nth=0', '.chat-cta >> nth=1', '#chat-opener']) {
+        await p.click(opener); await p.waitForSelector('#contact-modal', { state: 'visible' }); await p.waitForTimeout(350); await p.fill('#name', 'Ana');
+        assert.equal(await p.locator('.chat-window.open').count(), 0); await p.keyboard.press('Escape'); await p.waitForSelector('#contact-modal', { state: 'hidden' });
+        assert.ok(await p.locator(opener).evaluate(e => document.activeElement === e), 'vuelve al botón');
+      }
+    }, start);
+  await t('el botón del chat se abre con el teclado', async p => { await p.focus('#chat-opener'); await p.keyboard.press('Enter'); await p.waitForSelector('.chat-window.open'); await p.waitForTimeout(400); await p.click('#chat-close-btn'); await p.waitForFunction(() => !document.querySelector('.chat-window.open')); await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/${name}-boton-chat.png` }); });
   await t('ejemplo caído lleva al formulario', async p => { await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); const b = p.locator('#feature-content .contact-shortcut'); await b.waitFor(); await b.click(); await p.waitForTimeout(350); await p.click('#name'); });
   await t('cierra mientras envía y falla', async p => { form = { s: 502, b: { ok: false }, wait: 1900 }; await fill(p); await p.click('#contact-form button[type=submit]'); await p.waitForTimeout(300); await p.click('#close-modal-btn'); await p.waitForTimeout(400); assert.ok(await p.isHidden('#contact-modal'), 'se cerró'); await p.waitForSelector('#contact-failure:not([hidden])'); await p.waitForTimeout(400); assert.ok(await p.isVisible('#contact-whatsapp')); });
   await t('no se cambia lo escrito mientras envía', async p => { form = { s: 502, b: { ok: false }, wait: 500 }; await fill(p); await p.click('#contact-form button[type=submit]'); assert.equal(await p.locator('#email').evaluate(e => e.readOnly), true); await p.waitForSelector('#contact-failure:not([hidden])'); await p.fill('#email', 'otra@correo.cl'); });
@@ -74,14 +85,14 @@ async function run(engine, name, size) {
     chat = { s: 200, b: { ok: true, reply: 'Hola Ana.\n\n¿A qué se dedica <b>tu</b> negocio?' } }; await p.click('.chat-cta >> nth=0'); await say(p, 'Ana'); await p.waitForFunction(() => document.querySelectorAll('.bot-bubble').length === 2);
     assert.equal((await bubbles(p))[1], 'Hola Ana.\n\n¿A qué se dedica <b>tu</b> negocio?'); assert.equal(await p.locator('#chat-messages b').count(), 0);
     chat = { s: 200, b: { ok: true, lead: true, reply: 'Gracias, Ana. Ya le pasé tus datos al equipo y te van a contactar.' } }; await say(p, 'ana@correo.cl'); await p.waitForFunction(() => document.querySelectorAll('.bot-bubble').length === 3);
-    const last = JSON.parse(received.at(-1)[1]); assert.deepEqual(last.messages.map(m => m.from), ['bot', 'user', 'bot', 'user']); assert.equal(last.retry, false); assert.equal(last.messages[3].text, 'ana@correo.cl');
+    const last = JSON.parse(received.at(-1)[1]); assert.deepEqual(last.messages.map(m => m.from), ['bot', 'user', 'bot', 'user']); assert.equal(last.pending, 1); assert.equal(last.messages[3].text, 'ana@correo.cl');
     await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${name}-chat-bien.png` });
     assert.ok(await p.locator('#send-button').evaluate(e => { const b = e.getBoundingClientRect(); return b.bottom <= innerHeight && b.right <= innerWidth; }), 'el botón de enviar se ve entero');
   });
-  await t('chat falla y al volver avisa que reintenta', async p => {
+  await t('chat falla y al volver cuenta los mensajes sin respuesta', async p => {
     await p.click('.chat-cta >> nth=0'); await say(p, 'ana@correo.cl'); await p.locator('#chat-messages .contact-shortcut').waitFor();
-    chat = { s: 200, b: { ok: true, reply: 'Listo' } }; await say(p, 'hola?'); await p.waitForFunction(() => !document.querySelector('#chat-messages .contact-shortcut')); assert.equal(JSON.parse(received.at(-1)[1]).retry, true);
-    await say(p, 'gracias'); await p.waitForFunction(() => document.querySelectorAll('.user-bubble').length === 3 && !document.querySelector('#send-button').disabled); assert.equal(JSON.parse(received.at(-1)[1]).retry, false);
+    chat = { s: 200, b: { ok: true, reply: 'Listo' } }; await say(p, 'hola?'); await p.waitForFunction(() => !document.querySelector('#chat-messages .contact-shortcut')); assert.equal(JSON.parse(received.at(-1)[1]).pending, 2);
+    await say(p, 'gracias'); await p.waitForFunction(() => document.querySelectorAll('.user-bubble').length === 3 && !document.querySelector('#send-button').disabled); assert.equal(JSON.parse(received.at(-1)[1]).pending, 1);
   });
   await t('ejemplo se muestra como texto', async p => { chat = { s: 200, b: { ok: true, text: 'Un <img src=x onerror=alert(1)> chatbot ayuda.' } }; await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); await p.locator('#feature-content p', { hasText: 'chatbot ayuda' }).waitFor(); assert.equal(await p.locator('#feature-content img').count(), 0); assert.deepEqual(JSON.parse(received[0][1]), { business: 'Panadería' }); });
   await browser.close();

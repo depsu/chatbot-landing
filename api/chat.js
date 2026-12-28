@@ -1,7 +1,11 @@
-import { askModel, chatEnabled, chatInstructions, fromOurPage, hasUnknownPrice, leadNote, newDeadline, plainReply, tooMany } from './_chatbot.js';
+import { askModel, chatEnabled, chatInstructions, dropRepeatedQuestion, fixNote, fromOurPage, leadNote, newDeadline, plainReply, problemWith, tooMany } from './_chatbot.js';
+import { findEmails, findPhones, hideContact } from './_contactos.js';
 import { cleanText, sendToTeam } from './_correo.js';
 
-const limits = { messages: 40, user: 600, bot: 3000 };
+const limits = { messages: 120, user: 600, bot: 3000 };
+// El modelo lee solo el final. Los contactos se buscan en toda la conversación, así una charla larga no los olvida.
+const modelMessages = 40;
+const mailWait = 5000;
 
 const replySchema = {
   type: 'OBJECT',
@@ -9,16 +13,6 @@ const replySchema = {
   required: ['respuesta', 'nombre', 'necesidad'],
   propertyOrdering: ['respuesta', 'nombre', 'necesidad']
 };
-
-// El contacto lo encuentra el código y no el modelo, así no se puede inventar ni cambiar un número.
-const emailPattern = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
-const phonePattern = /(?<![\d$.,])\+?\d(?:[\s().-]{0,2}\d){7,14}(?![\d])/g;
-
-const findEmails = text => (text.match(emailPattern) || []).map(item => item.toLowerCase());
-const findPhones = text => (text.replace(emailPattern, ' ').match(phonePattern) || []).map(item => item.trim());
-
-// Google no recibe los correos ni los teléfonos de las personas.
-const hideContact = text => text.replace(emailPattern, '[correo]').replace(phonePattern, '[teléfono]');
 
 function readConversation(body) {
   const list = body?.messages;
@@ -33,9 +27,18 @@ function readConversation(body) {
   return messages.at(-1)?.from === 'user' ? messages : null;
 }
 
-function leadText({ name, emails, phones, need, messages }) {
+// Cuántos mensajes de la persona no han tenido respuesta. Es 1, o más si los anteriores fallaron.
+const readPending = value => (Number.isInteger(value) && value > 0 ? value : 1);
+
+function readContacts(said) {
+  const text = said.join('\n');
+  return { emails: findEmails(text), phones: findPhones(text) };
+}
+const countContacts = said => { const { emails, phones } = readContacts(said); return emails.length + phones.length; };
+
+function teamText({ intro, name, emails, phones, need, messages }) {
   return [
-    'Alguien dejó sus datos en el chat de automatizaweb.cl',
+    intro,
     '',
     `Nombre: ${name || 'no lo dijo'}`,
     `Correo: ${emails.join(', ') || 'no lo dejó'}`,
@@ -48,73 +51,99 @@ function leadText({ name, emails, phones, need, messages }) {
 }
 
 const shorten = (value, limit) => Array.from(cleanText(typeof value === 'string' ? value : '')).slice(0, limit).join('').trim();
+// A veces el modelo escribe que no sabe el nombre en vez de dejarlo vacío.
+const noName = /^(?:no\b|sin\b|ningun|vac[ií]o|descon|n\/a|null|persona|usuario|cliente)/i;
+const marks = /\s?\[(?:correo|teléfono|número)\]/g;
 
-async function answer(messages, said, isLead) {
+async function answer(messages, said, { isLead, hasContact }) {
   // Google exige que la conversación parta con la persona, y el primer mensaje es el saludo de la página.
   const contents = [];
-  for (const item of messages) {
+  for (const item of messages.slice(-modelMessages)) {
     const role = item.from === 'user' ? 'user' : 'model';
     if (!contents.length && role === 'model') contents.push({ role: 'user', parts: [{ text: '(abrió el chat)' }] });
     contents.push({ role, parts: [{ text: hideContact(item.text) }] });
   }
+  const previous = messages.findLast(item => item.from === 'bot')?.text;
   const deadline = newDeadline();
+  let name = '';
+  let need = '';
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const text = await askModel({ instructions: chatInstructions + (isLead ? leadNote : ''), contents, schema: replySchema, maxOutputTokens: 600, deadline });
+    const text = await askModel({
+      instructions: chatInstructions + (isLead ? leadNote : '') + (attempt ? fixNote : ''),
+      contents,
+      schema: replySchema,
+      maxOutputTokens: 600,
+      deadline
+    });
     const parsed = JSON.parse(text);
-    const reply = plainReply(typeof parsed.respuesta === 'string' ? parsed.respuesta : '').replace(/\[(?:correo|teléfono)\]/g, '').trim();
-    if (reply && !hasUnknownPrice(reply, said)) {
-      return { reply, name: hideContact(shorten(parsed.nombre, 60)), need: shorten(parsed.necesidad, 300) };
-    }
+    name = shorten(shorten(parsed.nombre, 60).replace(marks, ''), 60);
+    if (noName.test(name)) name = '';
+    need = shorten(parsed.necesidad, 300);
+    const reply = dropRepeatedQuestion(plainReply(typeof parsed.respuesta === 'string' ? parsed.respuesta : '').replace(marks, '').trim(), previous);
+    const problem = reply ? problemWith(reply, { said, hasContact }) : 'vacía';
+    if (!problem) return { reply, name, need };
+    console.error('chat reply held:', problem);
   }
-  return { reply: 'Eso prefiero que te lo confirme una persona del equipo. ¿Me dejas tu correo o tu WhatsApp?', name: '', need: '' };
+  return { reply: `Eso prefiero que te lo confirme una persona del equipo.${hasContact ? '' : ' ¿Me dejas tu correo o tu WhatsApp?'}`, name, need };
 }
 
 export default async function handler(request, response) {
+  // La página pregunta al abrir si el chat está encendido. Si no, sus botones llevan directo al formulario.
+  if (request.method === 'GET') {
+    response.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60');
+    return response.status(200).json({ ok: true, active: chatEnabled() });
+  }
   if (request.method !== 'POST') return response.status(405).json({ ok: false });
   if (!chatEnabled()) return response.status(503).json({ ok: false });
   if (!fromOurPage(request)) return response.status(403).json({ ok: false });
   if (tooMany(request)) return response.status(429).json({ ok: false });
 
   let messages = null;
-  let retry = false;
+  let pending = 1;
   try {
     // Con un JSON mal escrito, Vercel lanza el error al leer request.body.
     messages = readConversation(request.body);
-    retry = request.body?.retry === true;
+    pending = readPending(request.body?.pending);
   } catch {
     messages = null;
   }
   if (!messages) return response.status(400).json({ ok: false });
 
   const said = messages.filter(item => item.from === 'user').map(item => item.text);
-  const emails = [...new Set(findEmails(said.join('\n')))];
-  const phones = [...new Set(findPhones(said.join('\n')))];
-  const before = said.slice(0, -1).join('\n');
-  // El aviso sale cuando el último mensaje trae un contacto que antes no estaba, o si el intento anterior falló.
-  const isLead = (retry && emails.length + phones.length > 0) || emails.length > new Set(findEmails(before)).size || phones.length > new Set(findPhones(before)).size;
+  const { emails, phones } = readContacts(said);
+  const hasContact = emails.length + phones.length > 0;
+  // El aviso sale cuando los mensajes sin respuesta traen un contacto que antes no estaba.
+  const isLead = emails.length + phones.length > countContacts(said.slice(0, -pending));
 
   let result = null;
   try {
-    result = await answer(messages, said.join('\n'), isLead);
+    result = await answer(messages, said.join('\n'), { isLead, hasContact });
   } catch (error) {
     // El mensaje de error no trae lo que escribió la persona.
     console.error('chat failed:', error?.name === 'Error' ? error.message : error?.name || 'unknown');
   }
 
+  const name = result?.name || '';
+  const tellTeam = intro => sendToTeam({
+    label: 'chat lead',
+    senderName: 'Chat AutomatizaWeb',
+    replyTo: emails.at(-1),
+    subject: `Nuevo interesado en el chat de AutomatizaWeb${name ? `, ${name}` : ''}`,
+    text: teamText({ intro, name, emails, phones, need: result?.need, messages }),
+    waitMs: mailWait
+  });
+  const mailAllowed = () => !tooMany(request, { kind: 'correo', limit: 12, windowMs: 60 * 60 * 1000 });
+
   if (!isLead) {
+    // Lo que cuenta después de dejar su contacto también le sirve al equipo. Si este correo falla, el primero ya llegó.
+    if (hasContact && mailAllowed()) await tellTeam('Sigue la conversación con alguien que ya dejó sus datos en el chat de automatizaweb.cl');
     if (!result) return response.status(502).json({ ok: false });
     return response.status(200).json({ ok: true, reply: result.reply });
   }
 
   // Si el modelo falla justo cuando la persona deja su contacto, el aviso sale igual.
-  const name = result?.name || '';
-  const status = await sendToTeam({
-    label: 'chat lead',
-    senderName: 'Chat AutomatizaWeb',
-    replyTo: emails.at(-1),
-    subject: `Nuevo interesado en el chat de AutomatizaWeb${name ? `, ${name}` : ''}`,
-    text: leadText({ name, emails, phones, need: result?.need, messages })
-  });
+  if (!mailAllowed()) return response.status(429).json({ ok: false });
+  const status = await tellTeam('Alguien dejó sus datos en el chat de automatizaweb.cl');
   if (status !== 200) return response.status(status).json({ ok: false });
 
   const notice = `${name ? `Gracias, ${name}. ` : 'Gracias. '}Ya le pasé tus datos al equipo y te van a contactar.`;
