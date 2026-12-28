@@ -96,6 +96,7 @@ async function run(engine, name, size) {
     chat = { s: 200, b: { ok: true, lead: true, reply: 'Gracias.' } }; await p.click('.chat-cta >> nth=0'); await talk('ana@correo.cl', 2); await p.waitForTimeout(1900); assert.equal(later().length, 0, 'el aviso ya llevaba todo');
     chat = { s: 200, b: { ok: true, reply: 'Entiendo' } }; await talk('tengo una clínica', 3); await talk('quiero agendar horas', 4); await until(1); assert.equal(later().length, 1); assert.equal(later()[0].messages.at(-1).text, 'Entiendo'); await p.waitForTimeout(1700); assert.equal(later().length, 1);
     await talk('y recordatorios', 5); await p.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true }); document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('pagehide')); }); await until(2); await p.waitForTimeout(1700); assert.equal(later().length, 2); assert.equal(later()[1].messages.at(-2).text, 'y recordatorios');
+    await talk('otro dato', 6); chat = { s: 502, b: { ok: false } }; await until(3); await p.waitForTimeout(400); chat = { s: 200, b: { ok: true } }; await p.evaluate(() => window.dispatchEvent(new Event('pagehide'))); await until(4); assert.equal(later().length, 4, 'si el correo no salió, se intenta al salir'); assert.equal(later()[3].messages.at(-2).text, 'otro dato');
   });
   await t('chat falla y al volver cuenta los mensajes sin respuesta', async p => {
     await p.click('.chat-cta >> nth=0'); await say(p, 'ana@correo.cl'); await p.locator('#chat-messages .contact-shortcut').waitFor();

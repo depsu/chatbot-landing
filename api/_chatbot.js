@@ -110,6 +110,8 @@ const planWord = /esencial|essential|avanzado|advanced|\bcrm\b|soporte|support|m
 const planOrPrice = new RegExp(`${planWord.source}|${money.source}|\\d{1,3}\\.\\d{3}`, 'gi');
 
 const anotherThing = /(?<!\p{L})(?:y|e|más|pero|además)\s+(?:(?:el|la|un|una|con|de)\s+)*(?:plan\s+)?$/iu;
+// "Por $300.000 tienes el chatbot y el soporte" sí pone los dos en el mismo precio.
+const brings = /(?<!\p{L})(?:tienes|inclu|tra(?:e|en)|vien)/iu;
 
 // Cada precio tiene que calzar con su plan. "El Avanzado cuesta $15.000" no pasa.
 // Si la frase parte con el plan, el precio es del plan anterior. Si parte con el precio, es del que sigue.
@@ -120,9 +122,13 @@ function mixesPlans(reply) {
       const [item] = match;
       const kind = /\d/.test(item) ? 'price' : 'plan';
       // "Parte en $150.000 y el soporte es opcional" habla de dos cosas distintas.
-      if (kind === 'plan' && groups.at(-1)?.kind === 'price') groups.at(-1).apart = anotherThing.test(sentence.slice(0, match.index));
+      if (kind === 'plan' && planOf(item) === 'soporte' && groups.at(-1)?.kind === 'price') {
+        const before = sentence.slice(groups.at(-1).end, match.index);
+        groups.at(-1).apart = anotherThing.test(before) && (!brings.test(before) || /opcional|aparte/i.test(sentence.slice(match.index)));
+      }
       if (groups.at(-1)?.kind !== kind) groups.push({ kind, items: [] });
       groups.at(-1).items.push(kind === 'price' ? digits(item) : planPrices[planOf(item)]);
+      groups.at(-1).end = match.index + item.length;
     }
     // "Parte en $150.000 y el soporte sale $15.000". El primer precio queda suelto, porque el soporte ya tiene el suyo.
     const step = groups[0]?.kind === 'price' && groups.length % 2 === 0 ? 1 : -1;
@@ -138,32 +144,46 @@ function mixesPlans(reply) {
 
 // "Ya registré tus datos" no es cierto nunca. "La hora queda agendada en tu calendario" sí, porque explica lo que hace el bot.
 const didIt = /(?<!\p{L})(?:avisé|registré|guardé|envié|mandé|agendé|anoté|pasé|notifiqué|derivé|reservé|(?:he|hemos)\s+(?:ya\s+)?(?:avisado|registrado|guardado|enviado|mandado|agendado|anotado|notificado|derivado|reservado|confirmado))(?!\p{L})/iu;
-const isDone = /(?<!\p{L})(?:quedan?|quedó|quedaron|quedaste|quedas|está|están|estás)\s+(?:ya\s+)?(?:avisad|registrad|guardad|enviad|mandad|agendad|anotad|notificad|derivad|reservad|confirmad)[oa]s?(?!\p{L})/iu;
+const isDone = /(?<!\p{L})(?:quedan?|quedó|quedaron|está|están)\s+(?:ya\s+)?(?:avisad|registrad|guardad|enviad|mandad|agendad|anotad|notificad|derivad|reservad|confirmad)[oa]s?(?!\p{L})/iu;
+// "Quedaste agendado en nuestra agenda" le habla a la persona, aunque nombre la agenda.
+const youAreIn = /(?<!\p{L})(?:quedaste|quedas|quedarás|estás)\s+(?:ya\s+)?(?:registrad|agendad|anotad|inscrit|reservad|confirmad)[oa]s?(?!\p{L})/iu;
 const contactsYou = /(?<!\p{L})te\s+(?:van?\s+a\s+(?:contactar|llamar|escribir)|(?:contactar|llamar|escribir)(?:án?|emos)|contactan?|llaman?)(?!\p{L})|(?<!\p{L})(?:nos|se)\s+pondr(?:án?|emos)\s+en\s+contacto/iu;
 const contactsThem = /(?<!\p{L})(?:le|lo|la|los|las)\s+(?:van?\s+a\s+(?:contactar|llamar|escribir)|(?:contactar|llamar|escribir)án?)(?!\p{L})/iu;
 const aboutTheBot = /(?<!\p{L})(?:(?:chat)?bots?|clientes?|pacientes?|crm|hubspot|pipedrive|notion|calendar|calendly|calendario|agenda|planilla|sheets|sistema|recordatorios?|interesad[oa]s?|pedidos?)(?!\p{L})/iu;
 const ourTeam = /(?<!\p{L})(?:equipo|asesor\p{L}*|persona|nosotros|nos)(?!\p{L})/iu;
-const aboutYou = /(?<!\p{L})tus?\s+(?:datos|reuni[oó]n|llamada|hora|cita|visita|solicitud|contacto|correo|n[uú]mero)(?!\p{L})/iu;
+const aboutYou = /(?<!\p{L})tus?\s+(?:datos|reuni[oó]n|llamada|hora|cita|visita|solicitud|contacto|correo|n[uú]mero|inter[eé]s|caso|mensaje)(?!\p{L})/iu;
 const hasYourData = /(?<!\p{L})(?:recibió|recibieron|recibimos|tiene|tienen|tenemos|tengo)\s+(?:ya\s+)?(?:tus?\s+(?:datos|correo|contacto|n[uú]mero|whatsapp|tel[eé]fono))(?!\p{L})/iu;
 // "Te lo instalamos mañana" y "duplicas tus ventas" son promesas aunque no traigan números.
-const tomorrow = /(?<!\p{L})(?:hoy mismo|(?<!(?:la|de|cada|y|o)\s)mañana)(?!\p{L})/iu;
+const tomorrow = /(?<!\p{L})(?:hoy mismo|(?<!(?<!\p{L})(?:la|de|cada|y|o)\s)mañana)(?!\p{L})/iu;
 const bigResult = /(?<!\p{L})(?:duplic|triplic|multiplic)\p{L}*|(?<!\p{L})el (?:doble|triple)(?!\p{L})/iu;
 // "Déjame tu correo para que te contacten de inmediato". Nadie puede asegurar eso.
 const rightAway = /(?:contact|escrib|llam)\p{L}*[^.!?]*\s(?:de inmediato|inmediatamente|ahora mismo|al tiro|hoy|en ?seguida|en (?:unos )?minutos)(?!\p{L})/iu;
-const ifYouLeave = /(?<!\p{L})(?:(?:si|cuando)\s+(?:me|nos)\s+(?:lo\s+)?dej|d[eé]ja(?:me|nos)(?!\p{L})|con\s+(?:eso|tu\s+(?:correo|whatsapp|tel[eé]fono)))/iu;
+const ifYouLeave = /(?<!\p{L})(?:(?:si|cuando)\s+(?:me|nos)\s+(?:lo\s+)?dej|(?:me|nos)\s+dejas|d[eé]ja(?:r?me|r?nos)(?!\p{L})|con\s+(?:eso|tu\s+(?:correo|whatsapp|tel[eé]fono)))/iu;
 // "100% remoto" no es una cifra de resultados.
 const percent = /\d\s?%(?!\s+(?:remot|online|en línea|digital))|por ciento/i;
 const term = /(\d+)\s*(?:o|a|y|-)?\s*(\d+)?\s*(d[ií]as?|semanas?|mes(?:es)?|a[nñ]os?)(?!\p{L})/giu;
 
 // Nada de esto está en los datos, salvo que la primera consulta es gratis.
-const unknownTerms = /(?:más|con|sin|incluyen?|\+)\s*(?:el\s+)?iva(?!\p{L})|iva\s+inclu|sin inter[eé]s|\d\s+cuotas|pag\p{L}*[^,]*\sen cuotas|(?:puedo|podemos|hago|hacemos|haremos|doy|damos|tienes|aplic\p{L}*)\s[^,]*descuento|en (?:menos de )?\d+ horas/iu;
-const leavesOpen = /(?<!\p{L})(?:no|ni|tampoco|(?:confirm|coordin)\p{L}*|persona)(?!\p{L})/iu;
+const unknownTerms = /(?:más|con|sin|incluyen?|\+)\s*(?:el\s+)?iva(?!\p{L})|iva\s+inclu|sin inter[eé]s|\d\s+cuotas|pag\p{L}*[^,]*\sen cuotas|(?:puedo|podemos|hago|hacemos|haremos|doy|damos|tienes|aplic\p{L}*)\s[^,]*descuento|mitad del? precio|(?<!\p{L})rebaj/iu;
+const inHours = /en (?:menos de )?\d+ horas/iu;
+// "Un cliente pregunta si hay hora para mañana" cuenta lo que pasa en el negocio de la persona. "Lo instalamos mañana" no.
+const theirDay = /(?<!\p{L})(?:pregunt|consult|pid[ae]|quier[ae]|necesit|client|pacient|reserv|pedido|alguien)/iu;
+const ourWork = /(?<!\p{L})(?:(?:instal|implement)\p{L}*|(?:queda|está|estará|lo|la|te|tu\s+(?:chat)?bot)\s+(?:list[oa]|dejamos|entregamos|tenemos|contactamos|llamamos|escribimos))(?!\p{L})/iu;
+const promisesDay = sentence => (tomorrow.test(sentence) || inHours.test(sentence)) && (ourWork.test(sentence) || !theirDay.test(sentence));
+const leavesOpen = /(?<!\p{L})(?:no|ni|tampoco|(?:confirm|coordin|prefier|prefer|acomod)\p{L}*|persona)(?!\p{L})/iu;
 const promisesTerms = reply => splitSentences(reply).some(sentence => !leavesOpen.test(sentence)
-  && (unknownTerms.test(sentence) || tomorrow.test(sentence) || bigResult.test(sentence) || (free.test(sentence) && !/consulta|asesor|conversa|reuni|llamada/i.test(sentence))));
+  && (unknownTerms.test(sentence) || promisesDay(sentence) || bigResult.test(sentence) || (free.test(sentence) && !/consulta|asesor|conversa|reuni|llamada/i.test(sentence))));
 
 const aboutSupport = /soporte|support|mantenci[oó]n|mensual|cada mes/i;
+// La conexión con un CRM es del Avanzado.
+const crmInBasic = sentence => /esencial/i.test(sentence) && /\bcrm\b/i.test(sentence) && brings.test(sentence) && !/avanzado|(?<!\p{L})no(?!\p{L})/iu.test(sentence);
+// Los planes se pagan una sola vez. "El Esencial cuesta $150.000 al mes" es falso.
+const planEachMonth = /(?:150|300)(?:[.,\s]?000|\s?mil|\s?lucas|\s?k)(?:\s+pesos)?(?:\s*\/\s*|\s+(?:(?:al|por|cada|todos los)\s+)?)(?:mes|mensual)/i;
+// "El chatbot cuesta $15.000 mensual" deja fuera lo que cuesta hacerlo.
+const botForSupport = sentence => /bot|\bplan\b/i.test(sentence) && !/soporte|support|manten|ajuste|monitoreo/i.test(sentence)
+  && (prices => prices.includes(planPrices.soporte) && prices.every(price => price === planPrices.soporte))((sentence.match(money) || []).map(digits));
 // "Lo tenemos en 3 días" es una promesa aunque el plazo lo haya dicho la persona.
-const promisedIn = /(?<!\p{L})(?:list[oa]s?|tenemos|tendr\p{L}*|tienes|entreg\p{L}*|instal\p{L}*|hacemos|podemos|dejamos|implement\p{L}*)\s(?:[^.!?]*\s)?en\s+(?:solo\s+|menos de\s+)?$/iu;
+const promisedIn = /(?<!\p{L})(?:list[oa]s?|tenemos|tendr\p{L}*|tienes|entreg\p{L}*|instal\p{L}*|hacemos|podemos|dejamos|implement\p{L}*|se puede|alcanz\p{L}*)\s(?:[^.!?]*\s)?en\s+(?:solo\s+|menos de\s+)?$/iu;
 
 // Revisa la respuesta antes de mostrarla. Devuelve qué tiene de malo, o vacío si está bien.
 export function problemWith(reply, { said = '', hasContact = false } = {}) {
@@ -174,9 +194,10 @@ export function problemWith(reply, { said = '', hasContact = false } = {}) {
     const value = digits(item);
     if (!priceList.has(value) && !(count && saidDigits.includes(value))) return 'precio';
   }
-  if (mixesPlans(reply)) return 'precio';
+  if (mixesPlans(reply) || splitSentences(reply).some(crmInBasic)) return 'precio';
   // $15.000 es solo del soporte. Si nadie lo nombró, parece el precio del chatbot.
   if ((reply.match(money) || []).some(item => digits(item) === planPrices.soporte) && !aboutSupport.test(`${reply} ${said}`)) return 'precio';
+  if (planEachMonth.test(reply) || splitSentences(reply).some(botForSupport)) return 'precio';
   if (promisesTerms(reply)) return 'precio';
   if (percent.test(reply)) return 'porcentaje';
   for (const match of reply.matchAll(term)) {
@@ -190,7 +211,7 @@ export function problemWith(reply, { said = '', hasContact = false } = {}) {
     const start = splitSentences(reply.slice(0, index)).at(-1);
     if (!said.toLowerCase().includes(item.toLowerCase()) || (promisedIn.test(start) && !leavesOpen.test(start))) return 'plazo';
   }
-  if (didIt.test(reply)) return 'promesa';
+  if (didIt.test(reply) || youAreIn.test(reply)) return 'promesa';
   for (const sentence of splitSentences(reply)) {
     const ofTheBot = aboutTheBot.test(sentence) && !aboutYou.test(sentence);
     if (!ofTheBot && (isDone.test(sentence) || rightAway.test(sentence))) return 'promesa';
@@ -215,7 +236,9 @@ export function dropRepeatedQuestion(reply, previous = '') {
   const before = sentences(previous).at(-1)?.trim() || '';
   if (parts.length < 2 || !last.endsWith('?') || !before.endsWith('?')) return reply;
   const same = last.toLowerCase() === before.toLowerCase() || (asksName.test(last) && asksName.test(before));
-  return same ? parts.slice(0, -1).join('').trim() : reply;
+  const rest = parts.slice(0, -1).join('').trim();
+  // Un "Hola." solo deja a la persona sin saber qué hacer. En ese caso la pregunta se queda.
+  return same && rest.length > 20 ? rest : reply;
 }
 
 export function plainReply(value) {

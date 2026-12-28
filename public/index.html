@@ -1291,12 +1291,21 @@
             let contactSent = false;
             let followUpReady = false;
             let followUpTimer;
+            const followUpBody = () => ({ messages: conversation.slice(-120), followUp: true });
             const sendFollowUp = () => {
                 clearTimeout(followUpTimer);
                 if (!followUpReady) return;
-                const body = JSON.stringify({ messages: conversation.slice(-120), followUp: true });
                 // El navegador lo manda aunque la página se cierre. Si no lo acepta, queda para el próximo intento.
-                followUpReady = !navigator.sendBeacon('/api/chat', new Blob([body], { type: 'application/json' }));
+                followUpReady = !navigator.sendBeacon('/api/chat', new Blob([JSON.stringify(followUpBody())], { type: 'application/json' }));
+            };
+            // Con la página abierta se puede esperar la respuesta. Si el correo no salió, se intenta de nuevo al salir.
+            const sendQuietFollowUp = async () => {
+                followUpReady = false;
+                try {
+                    if ((await postJson('/api/chat', followUpBody()))?.ok !== true) followUpReady = true;
+                } catch {
+                    followUpReady = true;
+                }
             };
             window.addEventListener('pagehide', sendFollowUp);
             document.addEventListener('visibilitychange', () => { if (document.hidden) sendFollowUp(); });
@@ -1336,7 +1345,7 @@
                     chatMessages.scrollTop = chatMessages.scrollHeight;
                 } finally {
                     toggleLoading(false);
-                    if (followUpReady) followUpTimer = setTimeout(sendFollowUp, 120000);
+                    if (followUpReady) followUpTimer = setTimeout(sendQuietFollowUp, 120000);
                 }
             });
 

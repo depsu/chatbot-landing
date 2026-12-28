@@ -1,5 +1,5 @@
 import { askModel, chatEnabled, chatInstructions, dropRepeatedQuestion, fixNote, fromOurPage, knownNote, leadNote, newDeadline, plainReply, problemWith, tooMany } from './_chatbot.js';
-import { findEmails, findPhones, hideContact, joinMessages } from './_contactos.js';
+import { countDoubtful, findEmails, findPhones, hideContact, joinMessages } from './_contactos.js';
 import { cleanText, sendToTeam } from './_correo.js';
 
 const limits = { messages: 120, user: 600, bot: 3000 };
@@ -122,7 +122,7 @@ export default async function handler(request, response) {
   // Lo que cuenta después de dejar su contacto también le sirve al equipo. La página lo manda junto, cuando la charla se detiene.
   if (isFollowUp) {
     if (!hasContact) return response.status(400).json({ ok: false });
-    if (tooMany(request, { kind: 'seguimiento', limit: 6, windowMs: mailWindow })) return response.status(429).json({ ok: false });
+    if (tooMany(request, { kind: 'seguimiento', limit: 12, windowMs: mailWindow })) return response.status(429).json({ ok: false });
     const status = await sendToTeam({
       ...mail,
       subject: `Sigue la conversación con ${emails.at(-1) || phones.at(-1)} en el chat de AutomatizaWeb`,
@@ -140,6 +140,15 @@ export default async function handler(request, response) {
   }
 
   if (!isLead) {
+    // Un número que no se sabe si es un teléfono, o un "@tienda", también se le manda al equipo. A la persona no se le dice que se avisó.
+    const isDoubtful = !hasContact && countDoubtful(joinMessages(said)) > countDoubtful(joinMessages(said.slice(0, -pending)));
+    if (isDoubtful && !tooMany(request, { kind: 'aviso', limit: 8, windowMs: mailWindow })) {
+      await sendToTeam({
+        ...mail,
+        subject: 'Posible interesado en el chat de AutomatizaWeb',
+        text: teamText({ intro: 'Alguien escribió en el chat de automatizaweb.cl algo que puede ser un contacto. Revísalo, porque no se le dijo que lo van a llamar.', emails, phones, messages })
+      });
+    }
     if (!result) return response.status(502).json({ ok: false });
     return response.status(200).json({ ok: true, reply: result.reply });
   }
