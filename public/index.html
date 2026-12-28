@@ -1140,7 +1140,9 @@
             let modalOpenedAt = 0;
             let modalOpener = null;
             let hideTimer;
+            let modalRequests = 0;
             const openModal = (event) => {
+                modalRequests += 1;
                 clearTimeout(hideTimer);
                 if (!modalOpenedAt) {
                     modalOpenedAt = Date.now();
@@ -1249,8 +1251,10 @@
             const chatActive = readJson('/api/chat', {}, 3000).then(result => result?.active === true).catch(() => false);
             const openChat = async (event) => {
                 const opener = event.currentTarget;
+                const request = modalRequests += 1;
                 if (!(await chatActive)) {
-                    openModal({ currentTarget: opener });
+                    // Si mientras tanto abrió el formulario por otro lado, no se abre de nuevo.
+                    if (request === modalRequests) openModal({ currentTarget: opener });
                     return;
                 }
                 chatWindow.classList.add('open');
@@ -1282,6 +1286,21 @@
             // Cuántos mensajes no han tenido respuesta. Con eso el servidor sabe si falta avisar un contacto.
             let pending = 0;
 
+            // Cuando ya dejó su contacto, lo que siga contando le llega al equipo en un solo correo. Sale tras dos minutos
+            // sin escribir, o al salir de la página.
+            let contactSent = false;
+            let followUpReady = false;
+            let followUpTimer;
+            const sendFollowUp = () => {
+                clearTimeout(followUpTimer);
+                if (!followUpReady) return;
+                const body = JSON.stringify({ messages: conversation.slice(-120), followUp: true });
+                // El navegador lo manda aunque la página se cierre. Si no lo acepta, queda para el próximo intento.
+                followUpReady = !navigator.sendBeacon('/api/chat', new Blob([body], { type: 'application/json' }));
+            };
+            window.addEventListener('pagehide', sendFollowUp);
+            document.addEventListener('visibilitychange', () => { if (document.hidden) sendFollowUp(); });
+
             chatForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
                 if (sendButton.disabled) return;
@@ -1292,6 +1311,8 @@
                 appendMessage(userMessage, 'user');
                 conversation.push({ from: 'user', text: userMessage });
                 pending += 1;
+                followUpReady = contactSent;
+                clearTimeout(followUpTimer);
                 userInput.value = '';
                 userInput.focus();
 
@@ -1304,6 +1325,10 @@
                     conversation.push({ from: 'bot', text: result.reply });
                     chatMessages.querySelector('.contact-shortcut')?.remove();
                     pending = 0;
+                    if (result.lead) {
+                        contactSent = true;
+                        followUpReady = false;
+                    }
                 } catch (error) {
                     console.error('Error en el chat:', error);
                     appendMessage("Ahora no puedo responder por aquí. Con este botón nos dejas tus datos y te contactamos.", 'bot');
@@ -1311,6 +1336,7 @@
                     chatMessages.scrollTop = chatMessages.scrollHeight;
                 } finally {
                     toggleLoading(false);
+                    if (followUpReady) followUpTimer = setTimeout(sendFollowUp, 120000);
                 }
             });
 

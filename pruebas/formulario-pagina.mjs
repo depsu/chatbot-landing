@@ -34,8 +34,8 @@ async function run(engine, name, size) {
   const t = async (label, f, start = on) => {
     const ctx = await browser.newContext({ viewport: size, serviceWorkers: 'block' });
     await ctx.route(u => !u.href.startsWith(base), x => x.abort());
-    // La espera de 15 segundos se acorta para no alargar la prueba.
-    await ctx.addInitScript(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 15000 ? 1200 : ms, ...a); });
+    // Las esperas de 15 segundos y de 2 minutos se acortan para no alargar la prueba.
+    await ctx.addInitScript(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 15000 ? 1200 : ms === 120000 ? 1500 : ms, ...a); });
     const page = await ctx.newPage(); page.setDefaultTimeout(6000); received = []; chat = down; status = start;
     try { await page.goto(base, { waitUntil: 'domcontentloaded' }); await f(page); ok++; console.log('✅', name, label); }
     catch (e) { bad++; console.log('❌', name, label, String(e.message).split('\n')[0]); await page.screenshot({ path: `${shots}/falla-${name}-${bad}.png` }).catch(() => {}); }
@@ -71,6 +71,7 @@ async function run(engine, name, size) {
         assert.ok(await p.locator(opener).evaluate(e => document.activeElement === e), 'vuelve al botón');
       }
     }, start);
+  await t('si ya abrió y cerró el formulario, no se vuelve a abrir solo', async p => { await p.click('.chat-cta >> nth=0'); await p.click('#open-modal-btn'); await p.waitForTimeout(350); await p.keyboard.press('Escape'); await p.waitForSelector('#contact-modal', { state: 'hidden' }); await p.waitForTimeout(3300); assert.ok(await p.isHidden('#contact-modal')); }, 'cuelga');
   await t('el botón del chat se abre con el teclado', async p => { await p.focus('#chat-opener'); await p.keyboard.press('Enter'); await p.waitForSelector('.chat-window.open'); await p.waitForTimeout(400); await p.click('#chat-close-btn'); await p.waitForFunction(() => !document.querySelector('.chat-window.open')); await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/${name}-boton-chat.png` }); });
   await t('ejemplo caído lleva al formulario', async p => { await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); const b = p.locator('#feature-content .contact-shortcut'); await b.waitFor(); await b.click(); await p.waitForTimeout(350); await p.click('#name'); });
   await t('cierra mientras envía y falla', async p => { form = { s: 502, b: { ok: false }, wait: 1900 }; await fill(p); await p.click('#contact-form button[type=submit]'); await p.waitForTimeout(300); await p.click('#close-modal-btn'); await p.waitForTimeout(400); assert.ok(await p.isHidden('#contact-modal'), 'se cerró'); await p.waitForSelector('#contact-failure:not([hidden])'); await p.waitForTimeout(400); assert.ok(await p.isVisible('#contact-whatsapp')); });
@@ -88,6 +89,13 @@ async function run(engine, name, size) {
     const last = JSON.parse(received.at(-1)[1]); assert.deepEqual(last.messages.map(m => m.from), ['bot', 'user', 'bot', 'user']); assert.equal(last.pending, 1); assert.equal(last.messages[3].text, 'ana@correo.cl');
     await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${name}-chat-bien.png` });
     assert.ok(await p.locator('#send-button').evaluate(e => { const b = e.getBoundingClientRect(); return b.bottom <= innerHeight && b.right <= innerWidth; }), 'el botón de enviar se ve entero');
+  });
+  await t('lo que cuenta después de dejar su contacto sale en un solo correo', async p => {
+    const later = () => received.map(([, raw]) => JSON.parse(raw)).filter(b => b.followUp); const until = async n => { for (let i = 0; i < 40 && later().length < n; i++) await p.waitForTimeout(100); };
+    const talk = async (text, n) => { await say(p, text); await p.waitForFunction(n => document.querySelectorAll('.bot-bubble').length === n, n); };
+    chat = { s: 200, b: { ok: true, lead: true, reply: 'Gracias.' } }; await p.click('.chat-cta >> nth=0'); await talk('ana@correo.cl', 2); await p.waitForTimeout(1900); assert.equal(later().length, 0, 'el aviso ya llevaba todo');
+    chat = { s: 200, b: { ok: true, reply: 'Entiendo' } }; await talk('tengo una clínica', 3); await talk('quiero agendar horas', 4); await until(1); assert.equal(later().length, 1); assert.equal(later()[0].messages.at(-1).text, 'Entiendo'); await p.waitForTimeout(1700); assert.equal(later().length, 1);
+    await talk('y recordatorios', 5); await p.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true }); document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('pagehide')); }); await until(2); await p.waitForTimeout(1700); assert.equal(later().length, 2); assert.equal(later()[1].messages.at(-2).text, 'y recordatorios');
   });
   await t('chat falla y al volver cuenta los mensajes sin respuesta', async p => {
     await p.click('.chat-cta >> nth=0'); await say(p, 'ana@correo.cl'); await p.locator('#chat-messages .contact-shortcut').waitFor();
