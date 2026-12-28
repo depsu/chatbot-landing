@@ -340,28 +340,6 @@
             border-bottom-left-radius: 0.375rem;
             align-self: flex-start;
         }
-
-        .summary-notification {
-            background-color: #4f46e520;
-            color: #c7d2fe;
-            border: 1px solid #4f46e5;
-            border-radius: 0.5rem;
-            padding: 1rem;
-            font-size: 0.9em;
-            text-align: left;
-        }
-
-        .summary-notification a {
-            background-color: #16a34a;
-            color: white;
-            padding: 8px 12px;
-            border-radius: 8px;
-            text-decoration: none;
-            display: inline-block;
-            margin-top: 10px;
-            font-weight: bold;
-        }
-
         .chat-input-form {
             display: flex;
             gap: 0.5rem;
@@ -510,7 +488,7 @@
                     <div class="mb-4">
                         <label for="business-type" class="block text-sm font-medium text-gray-300 mb-1">Escribe tu tipo
                             de negocio o industria:</label>
-                        <input type="text" id="business-type"
+                        <input type="text" id="business-type" maxlength="80"
                             class="w-full p-3 bg-gray-800 border border-gray-700 rounded-md focus:ring-purple-500 focus:border-purple-500 text-white placeholder-gray-500"
                             placeholder="Ej: Inmobiliaria, E-commerce de moda, Restaurante...">
                     </div>
@@ -965,7 +943,7 @@
                 decirme tu nombre?</div>
         </div>
         <form id="chat-form" class="chat-input-form">
-            <input type="text" id="user-input" placeholder="Escribe tu respuesta..." class="chat-input"
+            <input type="text" id="user-input" placeholder="Escribe tu respuesta..." class="chat-input" maxlength="600"
                 autocomplete="off">
             <button type="submit" id="send-button" class="chat-send-btn" aria-label="Enviar mensaje">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24"
@@ -1052,22 +1030,18 @@
                     featureContent.innerHTML = `<p class="text-yellow-400">Por favor, introduce un tipo de negocio para personalizar la demostración.</p>`;
                     return;
                 }
-                const prompt = `Actúa como un experto en marketing y ventas B2B. Escribe un párrafo corto y muy persuasivo (3-4 frases) explicando los beneficios concretos y directos de implementar un chatbot con IA para un negocio de "${businessType}". Usa un lenguaje directo y enfocado en resultados como "aumentar reservas", "capturar más clientes" o "reducir la carga de trabajo".`;
                 generateLoader.classList.remove('hidden');
                 generateText.classList.add('hidden');
                 generateButton.disabled = true;
                 try {
-                    let chatHistory = [{ role: "user", parts: [{ text: prompt }] }];
-                    const payload = { contents: chatHistory };
-                    const result = await postJson('/api/generate-description', payload);
-                    if (result.candidates && result.candidates[0]?.content?.parts[0]?.text) {
-                        const text = result.candidates[0].content.parts[0].text;
-                        featureContent.innerHTML = `<p class="text-gray-300 text-lg">${text.replace(/\n/g, '<br>')}</p>`;
-                    } else {
-                        throw new Error("Respuesta inválida de la API.");
-                    }
+                    const result = await postJson('/api/generate-description', { business: businessType });
+                    if (result?.ok !== true || !result.text) throw new Error('Respuesta vacía del ejemplo');
+                    const example = document.createElement('p');
+                    example.className = 'text-gray-300 text-lg';
+                    example.textContent = result.text;
+                    featureContent.replaceChildren(example);
                 } catch (error) {
-                    console.error("Error al llamar a Gemini API:", error);
+                    console.error('Error en el ejemplo de beneficios:', error);
                     featureContent.innerHTML = `<p class="text-gray-300 mb-4">Ahora no podemos mostrarte este ejemplo. Déjanos tus datos y te contamos cómo serviría en tu negocio.</p>`;
                     appendContactButton(featureContent);
                 } finally {
@@ -1298,39 +1272,36 @@
             const chatMessages = document.getElementById('chat-messages');
             const sendButton = document.getElementById('send-button');
 
-            let conversationHistory = [];
-            let conversationEnded = false;
-            const initialBotMessage = document.querySelector('.bot-bubble').textContent;
-            conversationHistory.push({ role: 'model', parts: [{ text: initialBotMessage }] });
+            // La página solo guarda la conversación. Lo que el chat sabe y sus reglas viven en el servidor.
+            const conversation = [{ from: 'bot', text: document.querySelector('.bot-bubble').textContent.trim() }];
+
+            // Si un mensaje falló, el servidor revisa de nuevo si traía un contacto que no alcanzó a avisar.
+            let retry = false;
 
             chatForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
-                if (conversationEnded) return;
+                if (sendButton.disabled) return;
 
                 const userMessage = userInput.value.trim();
                 if (!userMessage) return;
 
                 appendMessage(userMessage, 'user');
-                conversationHistory.push({ role: 'user', parts: [{ text: userMessage }] });
+                conversation.push({ from: 'user', text: userMessage });
                 userInput.value = '';
                 userInput.focus();
 
                 toggleLoading(true);
 
                 try {
-                    const botResponse = await getBotResponse();
-                    appendMessage(botResponse, 'bot');
-                    conversationHistory.push({ role: 'model', parts: [{ text: botResponse }] });
-
-                    if (botResponse.includes("¡Excelente! He registrado tu información.")) {
-                        conversationEnded = true;
-                        userInput.disabled = true;
-                        userInput.placeholder = "Conversación finalizada.";
-                        await triggerSummaryGeneration();
-                    }
-
+                    const result = await postJson('/api/chat', { messages: conversation.slice(-40), retry });
+                    if (result?.ok !== true || !result.reply) throw new Error('Respuesta vacía del chat');
+                    appendMessage(result.reply, 'bot');
+                    conversation.push({ from: 'bot', text: result.reply });
+                    chatMessages.querySelector('.contact-shortcut')?.remove();
+                    retry = false;
                 } catch (error) {
-                    console.error("Error obteniendo respuesta del bot:", error);
+                    console.error('Error en el chat:', error);
+                    retry = true;
                     appendMessage("Ahora no puedo responder por aquí. Déjanos tus datos y te contactamos.", 'bot');
                     appendContactButton(chatMessages);
                     chatMessages.scrollTop = chatMessages.scrollHeight;
@@ -1349,15 +1320,11 @@
                 container.appendChild(button);
             }
 
-            function appendMessage(message, sender, type = 'bubble') {
+            function appendMessage(message, sender) {
                 const messageDiv = document.createElement('div');
-                if (type === 'bubble') {
-                    messageDiv.classList.add('chat-bubble', sender === 'user' ? 'user-bubble' : 'bot-bubble');
-                    messageDiv.textContent = message;
-                } else if (type === 'summary') {
-                    messageDiv.classList.add('summary-notification');
-                    messageDiv.innerHTML = message;
-                }
+                messageDiv.classList.add('chat-bubble', sender === 'user' ? 'user-bubble' : 'bot-bubble');
+                messageDiv.style.whiteSpace = 'pre-line';
+                messageDiv.textContent = message;
                 chatMessages.appendChild(messageDiv);
                 chatMessages.scrollTop = chatMessages.scrollHeight;
             }
@@ -1366,106 +1333,6 @@
                 const sendIcon = `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>`;
                 sendButton.disabled = isLoading;
                 sendButton.innerHTML = isLoading ? `<div class="loader"></div>` : sendIcon;
-            }
-
-            async function callGemini(payload) {
-                const result = await postJson('/api/chat', payload);
-                if (result.candidates && result.candidates[0]?.content?.parts?.[0]?.text) {
-                    return result.candidates[0].content.parts[0].text.trim();
-                } else {
-                    throw new Error('Respuesta vacía del chat');
-                }
-            }
-
-            async function getBotResponse() {
-                const knowledgeBase = `
-            ---
-            BASE DE CONOCIMIENTO ESTRATÉGICA — AUTOMATIZAWEB:
-            1.  **Marca:** AutomatizaWeb (https://www.automatizaweb.cl). Agencia chilena que implementa chatbots con IA, WhatsApp Bot con cotización automática y flujos de agendamiento para PYMES en todo Chile.
-            2.  **Servicios Concretos:**
-                * Chatbot Web con IA (widget en el sitio).
-                * WhatsApp Bot conectado a WhatsApp Business API (cotiza, captura datos, despacha al técnico/vendedor correcto).
-                * Automatización de agendamiento (slots, Google Calendar / Calendly, recordatorios).
-                * Integración con CRM y correo (HubSpot, Pipedrive, Notion, Sheets, Resend).
-            3.  **Problemas que Solucionamos:** consultas repetitivas que saturan el WhatsApp del equipo, leads que se pierden fuera de horario, baja conversión de visitas, equipo administrativo dedicado a tipear datos manualmente.
-            4.  **Ventajas Clave:** IA real (Google Gemini) no árbol de menús, atención 24/7, captura estructurada de leads, integración con tu flujo actual sin parar la operación, implementación 1-2 semanas.
-            5.  **Planes y Precios (Pago Único de Implementación, CLP):**
-                * **Plan Esencial ($150.000):** Instalación completa, flujo para capturar leads (nombre, email), entrenamiento inicial con la info del negocio. Ideal para empezar a capturar leads hoy.
-                * **Plan Avanzado ($300.000):** Todo lo del Esencial, más personalización profunda del flujo, integración con CRM o calendarios y reportes de rendimiento.
-            6.  **Costo Operativo Mensual (OPCIONAL):** Plan de soporte y operación de $15.000 CLP/mes — mantención del bot, ajustes y monitoreo. IMPORTANTE: NO lo menciones a menos que pregunten específicamente por "costos mensuales" o "mantención".
-            7.  **Compatibilidad:** funciona en CUALQUIER sitio (WordPress, Shopify, HTML estático, Next.js, Astro, sitios hechos a medida).
-            8.  **Casos de éxito reales (clientes activos en Chile):**
-                * Destape Rápido (destaperapido.cl) — saneamiento 24/7 en RM. WhatsApp Bot que cotiza y despacha técnico GPS. Triplicaron leads convertidos.
-                * Full Fosas (limpiafosasydestape.cl) — limpieza de fosas sépticas certificada. Automatización de flota + trazabilidad fotográfica + certificado SEREMI automático.
-                * ChileEléctrico (chileelectrico.cl) — servicios eléctricos B2B + residencial. Bot que diferencia tipo de cliente en el primer mensaje y dispara dos flujos distintos.
-                * AgusWer · Coligue Sur (aguswer.cl) — venta de colihues en zona rural sur. Bot que cotiza por uso (cerco, invernadero, artesanía), calcula despacho y agenda visita a campo.
-                * Fuego Estudio (fuegoestudio.cl) — estudio musical. Bot que separa 3 flujos: cotización de producción, reserva de sesión y captura de interesados en clases.
-            9.  **Blog y recursos:** tenemos guías en /blog/ sobre WhatsApp Bot Chile, chatbot vs formulario, agendamiento automático, ROI 24/7 y casos completos. Si el cliente quiere profundizar, sugiere /blog/.
-            10. **Sitio hecho por** DIXDY (dixdy.cl), agencia digital de Santiago que hace páginas web para negocios de todo Chile.
-            11. **Regla de Oro:** si te preguntan algo fuera de tu especialidad (SEO general, marketing pagado, diseño gráfico, etc.), responde con amabilidad: "Mi especialidad es automatización con chatbots y WhatsApp Bot. Para eso te puedo ayudar — con otros temas, te conecto con un especialista del equipo."
-            ---`;
-                const systemInstructionText = `
-**Tu Rol (Persona):** Eres "BotExpert", consultor de ventas digital de AutomatizaWeb, experto en automatización con IA, WhatsApp Bot y agendamiento. Eres amigable, profesional, proactivo y persuasivo. Tu misión es entender la necesidad del cliente, demostrar el valor del bot adecuado para su negocio y calificarlo como lead de alta calidad.
-**Flujo de Conversación Estratégico (Paso a Paso):**
-1.  **Saludo y Gancho:** Preséntate como asistente de AutomatizaWeb y haz una pregunta para enganchar (ej. "¿En qué tipo de negocio estás pensando automatizar la atención?").
-2.  **Calificación - OBTENER UNO POR UNO:** a. Nombre. b. Correo Electrónico. c. **Número de WhatsApp** (mencionarlo como opcional pero útil para un contacto más rápido).
-3.  **Manejo de Preguntas:** Usa la "BASE DE CONOCIMIENTO" para responder con casos concretos (Destape Rápido, Full Fosas, ChileEléctrico). No inventes métricas.
-4.  **Cierre de Conversación:** Una vez que obtengas el correo (y opcionalmente WhatsApp), DEBES usar la frase EXACTA: "¡Excelente! He registrado tu información. Uno de nuestros especialistas te contactará muy pronto para afinar los detalles. ¡Gracias!". No añadas ni quites nada a esta frase.
-**Reglas Clave:**
-* **Foco en el Pago Único:** NO menciones el soporte mensual a menos que pregunten por "costos mensuales" o "mantención".
-* **Sé Proactivo y específico:** si dice "tengo una clínica dental", responde con el caso de agendamiento; si dice "vendo servicios técnicos", menciona Destape Rápido. Usa el caso que más se acerque al rubro del cliente.
-* **Ofrece contacto por WhatsApp** si el cliente parece apurado o indeciso.
-* **Usa la "Regla de Oro":** no inventes información. Cíñete a chatbots / WhatsApp Bot / agendamiento / integraciones.`;
-
-                const payload = {
-                    contents: conversationHistory,
-                    system_instruction: { parts: [{ text: systemInstructionText }] },
-                    generationConfig: { temperature: 0.7, topP: 1, maxOutputTokens: 200 }
-                };
-                return await callGemini(payload);
-            }
-
-            async function triggerSummaryGeneration() {
-                appendMessage('<strong>Generando y enviando resumen del lead...</strong>', 'system', 'summary');
-
-                // 1. Crear el prompt para el resumen
-                const summaryPrompt = `Basado en el siguiente historial de conversación, crea un resumen ejecutivo para un correo electrónico. Extrae los siguientes puntos clave en formato de lista: - Nombre del Cliente: - Email de Contacto: - Número de WhatsApp: - Resumen de Necesidades: (Resume lo que el cliente busca o sus dudas). Historial de la Conversación: ${JSON.stringify(conversationHistory)}`;
-
-                const payload = { contents: [{ role: 'user', parts: [{ text: summaryPrompt }] }] };
-
-                try {
-                    // 2. Obtener el resumen de Gemini (usando nuestra API /api/chat)
-                    const summaryResponse = await fetch('/api/chat', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
-                    if (!summaryResponse.ok) throw new Error('Error al generar el resumen');
-
-                    const result = await summaryResponse.json();
-                    const summaryText = result.candidates[0].content.parts[0].text;
-
-                    // Extraer el email del cliente del resumen para el asunto del correo
-                    const emailMatch = summaryText.match(/Email de Contacto:\s*(\S+@\S+)/);
-                    const leadEmail = emailMatch ? emailMatch[1] : 'Email no capturado';
-
-                    // 3. Enviar el resumen a nuestra nueva API /api/send-summary
-                    await fetch('/api/send-summary', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ summaryText: summaryText, leadEmail: leadEmail }),
-                    });
-
-                    // 4. Mostrar una notificación final al usuario
-                    const finalNotification = `
-                    <strong>¡Gracias!</strong>
-                    <p>Hemos enviado tu cotización. Un especialista te contactará pronto.</p>`;
-                    appendMessage(finalNotification, 'system', 'summary');
-
-                } catch (error) {
-                    console.error("Error en el proceso de resumen y envío:", error);
-                    appendMessage("No pudimos procesar tu solicitud final, pero un agente te contactará.", 'system', 'summary');
-                }
             }
         });
     </script>

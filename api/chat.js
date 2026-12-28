@@ -1,7 +1,7 @@
 import { askModel, chatEnabled, chatInstructions, fromOurPage, hasUnknownPrice, leadNote, newDeadline, plainReply, tooMany } from './_chatbot.js';
 import { cleanText, sendToTeam } from './_correo.js';
 
-const limits = { messages: 40, user: 600, bot: 1500 };
+const limits = { messages: 40, user: 600, bot: 3000 };
 
 const replySchema = {
   type: 'OBJECT',
@@ -76,9 +76,11 @@ export default async function handler(request, response) {
   if (tooMany(request)) return response.status(429).json({ ok: false });
 
   let messages = null;
+  let retry = false;
   try {
     // Con un JSON mal escrito, Vercel lanza el error al leer request.body.
     messages = readConversation(request.body);
+    retry = request.body?.retry === true;
   } catch {
     messages = null;
   }
@@ -88,8 +90,8 @@ export default async function handler(request, response) {
   const emails = [...new Set(findEmails(said.join('\n')))];
   const phones = [...new Set(findPhones(said.join('\n')))];
   const before = said.slice(0, -1).join('\n');
-  // El aviso sale cuando el último mensaje trae un contacto que antes no estaba.
-  const isLead = emails.length > new Set(findEmails(before)).size || phones.length > new Set(findPhones(before)).size;
+  // El aviso sale cuando el último mensaje trae un contacto que antes no estaba, o si el intento anterior falló.
+  const isLead = (retry && emails.length + phones.length > 0) || emails.length > new Set(findEmails(before)).size || phones.length > new Set(findPhones(before)).size;
 
   let result = null;
   try {

@@ -3,8 +3,9 @@
 // El chat parte apagado. Se enciende poniendo CHAT_ACTIVO=si en Vercel, y apagado la página ofrece el formulario.
 export const chatEnabled = () => process.env.CHAT_ACTIVO?.trim() === 'si' && Boolean(process.env.GEMINI_API_KEY?.trim());
 
-// Google retira modelos cada tanto y responde 404. Si eso pasa, se prueba el siguiente.
-const models = () => [...new Set([process.env.GEMINI_MODEL?.trim(), 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'].filter(Boolean))];
+// Google retira modelos cada tanto y responde 404. Si eso pasa, se prueba el siguiente. El último es un nombre
+// que Google va moviendo al modelo vigente, para que el chat no se vuelva a morir en silencio.
+const models = () => [...new Set([process.env.GEMINI_MODEL?.trim(), 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'].filter(Boolean))];
 
 // La página espera 15 segundos. Entre todos los intentos se usan a lo más 10, y uno solo no puede pasar de 6.
 const totalTime = 10000;
@@ -14,7 +15,7 @@ export const newDeadline = () => Date.now() + totalTime;
 export const knowledge = `DATOS DE AUTOMATIZAWEB (lo único que sabes del negocio)
 Agencia chilena. Hace chatbots con IA, bots de WhatsApp, agendamiento automático e integraciones para pymes de todo Chile. Atiende de forma remota.
 Servicios
-- Chatbot web con IA. Se instala en el sitio que la persona ya tiene (WordPress, Shopify, HTML, Next.js o a medida). Responde preguntas, junta los datos del interesado y manda un resumen por correo al equipo.
+- Chatbot web con IA. Se instala en cualquier sitio que deje agregar un código, como WordPress, Shopify, HTML, Next.js o uno hecho a medida. Responde preguntas, junta los datos del interesado y manda un resumen por correo al equipo.
 - Bot de WhatsApp. Se conecta al número de WhatsApp Business del negocio. Responde, da precios referenciales, junta los datos y deriva a la persona del equipo que corresponde.
 - Agendamiento. Muestra las horas disponibles, agenda en Google Calendar o Calendly y manda recordatorios.
 - Integración con CRM (HubSpot, Pipedrive, Notion), Google Sheets y correo.
@@ -27,6 +28,8 @@ Plazo
 - Entre 1 y 2 semanas, según lo complejo que sea.
 Contacto
 - La primera consulta es gratis y sin compromiso. El equipo contacta a quien deja su correo o su WhatsApp.
+Otros servicios
+- AutomatizaWeb no hace páginas web ni publicidad. Las páginas web las hace DIXDY (dixdy.cl), la agencia que hizo este sitio.
 Cliente que puedes nombrar
 - Destape Rápido (destaperapido.cl), servicio de destapes en la Región Metropolitana. Su bot de WhatsApp contesta, cotiza y toma pedidos a toda hora.
 No lo sabes
@@ -37,7 +40,7 @@ export const chatInstructions = `Eres el asistente con inteligencia artificial d
 ${knowledge}
 
 CÓMO CONVERSAS
-- Español de Chile, cercano y con tú. Frases cortas. Máximo 3 frases por respuesta y una sola pregunta al final, si hace falta.
+- Español de Chile, cercano y con tú. Si te escriben en otro idioma, contesta en ese idioma. Frases cortas. Máximo 3 frases por respuesta y una sola pregunta al final, si hace falta.
 - Texto corrido. Sin listas, negritas, emojis, rayas largas ni punto y coma.
 - Primero responde lo que te preguntan. Después avanza hacia saber el nombre, a qué se dedica el negocio, qué necesita y un correo o WhatsApp para que el equipo lo contacte.
 - Pide una sola cosa a la vez y no insistas si no la quiere dar. Con correo o WhatsApp basta uno de los dos.
@@ -73,7 +76,7 @@ export const benefitsInstructions = `Escribes un ejemplo corto para la página a
 export const leadNote = `
 
 AHORA MISMO
-La persona acaba de dejar su contacto. Antes de tu respuesta la página le muestra "Ya le pasé tus datos al equipo y te van a contactar". No lo repitas, no agradezcas y no digas que la van a contactar. Si hizo una pregunta, contéstala. Si no, pregúntale lo que falte saber de su negocio o si tiene otra duda, en una sola frase.`;
+La persona acaba de dejar su contacto. Antes de tu respuesta la página le muestra "Ya le pasé tus datos al equipo y te van a contactar". No lo repitas, no saludes, no agradezcas y no digas que la van a contactar. Si hizo una pregunta, contéstala. Si no, pregúntale lo que falte saber de su negocio o si tiene otra duda, en una sola frase.`;
 
 const priceList = new Set(['150000', '300000', '15000']);
 
