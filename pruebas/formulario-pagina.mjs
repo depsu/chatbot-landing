@@ -1,0 +1,72 @@
+// La portada en Chromium y WebKit, con la API simulada. Corre en el PC, nunca en el Mac.
+// Uso, PC_SOLO=1 pc-correr "node pruebas/formulario-pagina.mjs"
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || path.join(os.homedir(), '.npm/_npx/6bcb61ec6d5aea22/node_modules/playwright-core'));
+const root = path.resolve(import.meta.dirname, '../public');
+const shots = path.resolve(import.meta.dirname, 'capturas'); fs.mkdirSync(shots, { recursive: true });
+let form = { s: 200, b: { ok: true } }; let received = [];
+const server = http.createServer((q, r) => {
+  const url = q.url.split('?')[0];
+  if (url.startsWith('/api/')) {
+    let raw = ''; q.on('data', c => raw += c).on('end', () => {
+      received.push([url, raw]);
+      const a = url === '/api/send-contact-form' ? form : { s: 500, b: { message: 'x' } };
+      if (a === 'cuelga') return;
+      r.writeHead(a.s, { 'content-type': 'application/json' }); r.end(typeof a.b === 'string' ? a.b : JSON.stringify(a.b));
+    }); return;
+  }
+  const f = path.join(root, url === '/' ? 'index.html' : path.extname(url) ? url : url + '.html');
+  if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': f.endsWith('.css') ? 'text/css' : f.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
+}).listen(0);
+await new Promise(r => server.once('listening', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+let ok = 0, bad = 0;
+async function run(engine, name, size) {
+  const browser = await engine.launch({ headless: true });
+  const t = async (label, f) => {
+    const ctx = await browser.newContext({ viewport: size, serviceWorkers: 'block' });
+    await ctx.route(u => !u.href.startsWith(base), x => x.abort());
+    // La espera de 15 segundos se acorta para no alargar la prueba.
+    await ctx.addInitScript(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 15000 ? 1200 : ms, ...a); });
+    const page = await ctx.newPage(); page.setDefaultTimeout(6000); received = [];
+    try { await page.goto(base, { waitUntil: 'domcontentloaded' }); await f(page); ok++; console.log('✅', name, label); }
+    catch (e) { bad++; console.log('❌', name, label, String(e.message).split('\n')[0]); await page.screenshot({ path: `${shots}/falla-${name}-${bad}.png` }).catch(() => {}); }
+    await ctx.close();
+  };
+  const fill = async p => { await p.click('#open-modal-btn'); await p.fill('#name', 'Ana Pérez'); await p.fill('#email', 'ana@correo.cl'); await p.fill('#phone', '+56 9 1111 2222'); };
+  const failed = async (p, shot) => {
+    await p.click('#contact-form button[type=submit]');
+    await p.waitForSelector('#contact-failure:not([hidden])', { timeout: 17000 });
+    assert.ok(!p.url().includes('gracias'), 'no va a gracias');
+    assert.equal(await p.inputValue('#email'), 'ana@correo.cl');
+    assert.ok(await p.isEnabled('#contact-form button[type=submit]'));
+    const wa = p.locator('#contact-whatsapp'); await wa.scrollIntoViewIfNeeded(); await p.waitForTimeout(350);
+    // Lo que está encima del botón de verdad es el botón, no el círculo del chat.
+    assert.ok(await wa.evaluate(e => { const b = e.getBoundingClientRect(); return b.bottom <= innerHeight && document.elementFromPoint(b.right - 12, b.bottom - 8) === e; }), 'el botón de WhatsApp se puede tocar');
+    if (shot) await p.screenshot({ path: `${shots}/${name}-${shot}.png` });
+    await wa.evaluate(e => { e.addEventListener('click', x => x.preventDefault()); }); await wa.click();
+    const text = new URL(await wa.getAttribute('href')).searchParams.get('text');
+    for (const x of ['Ana Pérez', 'ana@correo.cl', '+56 9 1111 2222', 'automatizaweb.cl']) assert.ok(text.includes(x), x);
+  };
+  await t('envía y va a gracias', async p => { form = { s: 200, b: { ok: true } }; await fill(p); await p.click('#contact-form button[type=submit]'); await p.waitForURL('**/gracias'); assert.deepEqual(JSON.parse(received[0][1]), { name: 'Ana Pérez', email: 'ana@correo.cl', phone: '+56 9 1111 2222' }); });
+  await t('el correo rebota', async p => { form = { s: 502, b: { ok: false } }; await fill(p); await failed(p, 'rebota'); });
+  await t('200 sin confirmar', async p => { form = { s: 200, b: { message: 'Correo enviado exitosamente.' } }; await fill(p); await failed(p); });
+  await t('200 con una página de error', async p => { form = { s: 200, b: '<html>' }; await fill(p); await failed(p); });
+  await t('falla y al segundo intento sale', async p => { form = { s: 502, b: { ok: false } }; await fill(p); await failed(p); form = { s: 200, b: { ok: true } }; await p.click('#contact-form button[type=submit]'); await p.waitForURL('**/gracias'); });
+  await t('el servidor no contesta', async p => { form = 'cuelga'; await fill(p); await failed(p); });
+  await t('chat caído lleva al formulario', async p => { await p.click('.chat-cta >> nth=0'); await p.fill('#user-input', 'Ana'); await p.click('#send-button'); const b = p.locator('#chat-messages .contact-shortcut'); await b.waitFor(); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${name}-chat.png` }); await b.click(); await p.waitForTimeout(350); await p.fill('#name', 'Ana'); await p.click('#name'); await p.fill('#user-input', 'otra').catch(() => {}); assert.equal(await p.locator('.contact-shortcut').count(), 1); });
+  await t('ejemplo caído lleva al formulario', async p => { await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); const b = p.locator('#feature-content .contact-shortcut'); await b.waitFor(); await b.click(); await p.waitForTimeout(350); await p.click('#name'); });
+  await browser.close();
+}
+const only = process.argv[2];
+const jobs = [[chromium, 'chromium-celular', { width: 390, height: 664 }], [webkit, 'webkit-celular', { width: 390, height: 664 }], [chromium, 'chromium-escritorio', { width: 1280, height: 800 }], [chromium, 'chromium-chico', { width: 320, height: 520 }]];
+// La API simulada guarda una sola respuesta a la vez, por eso van de a uno.
+for (const j of jobs) if (!only || j[1] === only) await run(...j);
+server.close(); server.closeAllConnections();
+console.log(`${ok} bien, ${bad} mal`); process.exit(bad ? 1 : 0);

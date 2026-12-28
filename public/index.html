@@ -979,8 +979,9 @@
 
     <!-- Modal de Contacto -->
     <div id="contact-modal"
-        class="modal fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center p-4 z-50 hidden opacity-0">
-        <div
+        class="modal fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center p-4 z-50 hidden opacity-0"
+        style="z-index:1001"><!-- sobre el botón del chat, que usa 1000 -->
+        <div style="max-height:100%;overflow-y:auto"
             class="bg-gray-900 border border-gray-800 rounded-2xl p-8 max-w-md w-full relative transform scale-95 transition-transform duration-300">
             <button id="close-modal-btn" class="absolute top-4 right-4 text-gray-500 hover:text-white">&times;</button>
             <h3 class="text-2xl font-bold text-white mb-2">Agendar una Llamada</h3>
@@ -988,23 +989,31 @@
             <form id="contact-form">
                 <div class="mb-4">
                     <label for="name" class="block text-sm font-medium text-gray-300 mb-1">Nombre</label>
-                    <input type="text" id="name" name="name" required
+                    <input type="text" id="name" name="name" required maxlength="120" autocomplete="name"
                         class="w-full p-3 bg-gray-800 border border-gray-700 rounded-md focus:ring-purple-500 focus:border-purple-500 text-white placeholder-gray-500">
                 </div>
                 <div class="mb-6">
                     <label for="email" class="block text-sm font-medium text-gray-300 mb-1">Correo Electrónico</label>
-                    <input type="email" id="email" name="email" required
+                    <input type="email" id="email" name="email" required maxlength="254" autocomplete="email"
                         class="w-full p-3 bg-gray-800 border border-gray-700 rounded-md focus:ring-purple-500 focus:border-purple-500 text-white placeholder-gray-500">
                 </div>
                 <div class="mb-6">
                     <label for="phone" class="block text-sm font-medium text-gray-300 mb-1">Teléfono (Opcional)</label>
-                    <input type="tel" id="phone" name="phone"
+                    <input type="tel" id="phone" name="phone" maxlength="50" autocomplete="tel"
                         class="w-full p-3 bg-gray-800 border border-gray-700 rounded-md focus:ring-purple-500 focus:border-purple-500 text-white placeholder-gray-500">
                 </div>
 
                 <button type="submit"
                     class="w-full bg-purple-600 text-white font-bold py-3 rounded-lg hover:bg-purple-500 transition-colors">Enviar
                     Solicitud</button>
+                <!-- Aviso si el envío no resultó. Solo aparece en ese caso. -->
+                <div id="contact-failure" role="alert" tabindex="-1" hidden
+                    style="margin-top:16px;padding:16px;border-radius:12px;background:#fef3c7;color:#713f12;border:1px solid #d97706;line-height:1.5">
+                    <p style="font-weight:600">No pudimos confirmar el envío. Tus datos siguen aquí.</p>
+                    <p>Prueba de nuevo en un momento o escríbenos por WhatsApp.</p>
+                    <a id="contact-whatsapp" href="https://wa.me/56962294533" target="_blank" rel="noopener"
+                        style="display:block;margin-top:12px;padding:12px 16px;border-radius:12px;background:#15803d;color:#fff;font-weight:600;text-align:center;text-decoration:none">Escribir por WhatsApp</a>
+                </div>
             </form>
         </div>
     </div>
@@ -1049,7 +1058,8 @@
                     }
                 } catch (error) {
                     console.error("Error al llamar a Gemini API:", error);
-                    featureContent.innerHTML = `<p class="text-red-500">Lo sentimos, ha ocurrido un error. Por favor, inténtalo de nuevo.</p>`;
+                    featureContent.innerHTML = `<p class="text-gray-300 mb-4">Ahora no podemos mostrarte este ejemplo. Déjanos tus datos y te contamos cómo serviría en tu negocio.</p>`;
+                    appendContactButton(featureContent);
                 } finally {
                     generateLoader.classList.add('hidden');
                     generateText.classList.remove('hidden');
@@ -1169,45 +1179,72 @@
             modal.addEventListener('click', (e) => {
                 if (e.target === modal) closeModal();
             });
+            const contactFailure = document.getElementById('contact-failure');
+            const contactWhatsapp = document.getElementById('contact-whatsapp');
+
+            const readContact = () => ({
+                name: document.getElementById('name').value.trim(),
+                email: document.getElementById('email').value.trim(),
+                phone: document.getElementById('phone').value.trim()
+            });
+
+            // Lleva lo que está escrito en ese momento, para que nadie tenga que escribirlo dos veces.
+            const updateContactWhatsapp = () => {
+                const { name, email, phone } = readContact();
+                const lines = ['Hola, quiero agendar una llamada. Vengo de automatizaweb.cl'];
+                if (name) lines.push(`Nombre: ${name}`);
+                if (email) lines.push(`Correo: ${email}`);
+                if (phone) lines.push(`Teléfono: ${phone}`);
+                // Medio emoji suelto haría fallar encodeURIComponent.
+                const text = lines.join('\n').replace(/[\uD800-\uDFFF]/gu, '');
+                contactWhatsapp.href = 'https://wa.me/56962294533?text=' + encodeURIComponent(text);
+            };
+            contactWhatsapp.addEventListener('click', updateContactWhatsapp);
+
             contactForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
 
                 const submitButton = contactForm.querySelector('button[type="submit"]');
+                if (submitButton.disabled) return;
                 const originalButtonText = submitButton.innerHTML;
 
                 // Mostrar estado de carga
+                contactFailure.hidden = true;
                 submitButton.disabled = true;
                 submitButton.innerHTML = '<div class="loader mx-auto"></div>';
 
-                const name = document.getElementById('name').value;
-                const email = document.getElementById('email').value;
-                const phone = document.getElementById('phone').value; // Obtenemos el teléfono
-
+                // Si el servidor no contesta en 15 segundos, la persona no se queda esperando.
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 15000);
+                let accepted = false;
                 try {
                     const response = await fetch('/api/send-contact-form', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ name, email, phone }), // Enviamos los 3 datos
+                        body: JSON.stringify(readContact()),
+                        signal: controller.signal
                     });
+                    // Solo cuenta como enviado si el servidor confirma que el correo salió.
+                    accepted = response.ok && (await response.json())?.ok === true;
+                } catch (error) {
+                    console.error('Error en el formulario de contacto:', error);
+                } finally {
+                    clearTimeout(timer);
+                    submitButton.disabled = false;
+                    submitButton.innerHTML = originalButtonText;
+                }
 
-                    if (!response.ok) {
-                        throw new Error('Falló el envío del formulario');
-                    }
-
+                if (accepted) {
                     // Éxito: redirigir a página de gracias (mejor UX + tracking de conversión)
                     contactForm.reset();
                     closeModal();
                     window.location.href = '/gracias';
                     return;
-
-                } catch (error) {
-                    console.error('Error en el formulario de contacto:', error);
-                    alert('Lo sentimos, ocurrió un error al enviar tu solicitud. Por favor, intenta de nuevo.');
-                } finally {
-                    // Restaurar botón
-                    submitButton.disabled = false;
-                    submitButton.innerHTML = originalButtonText;
                 }
+
+                updateContactWhatsapp();
+                contactFailure.hidden = false;
+                contactFailure.focus();
             });
 
             // Chatbot Logic
@@ -1268,11 +1305,23 @@
 
                 } catch (error) {
                     console.error("Error obteniendo respuesta del bot:", error);
-                    appendMessage("Lo siento, algo salió mal. Por favor, intenta de nuevo.", 'bot');
+                    appendMessage("Ahora no puedo responder por aquí. Déjanos tus datos y te contactamos.", 'bot');
+                    appendContactButton(chatMessages);
+                    chatMessages.scrollTop = chatMessages.scrollHeight;
                 } finally {
                     toggleLoading(false);
                 }
             });
+
+            function appendContactButton(container) {
+                container.querySelector('.contact-shortcut')?.remove();
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'contact-shortcut w-full bg-purple-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-purple-500 transition-colors';
+                button.textContent = 'Dejar mis datos';
+                button.addEventListener('click', openModal);
+                container.appendChild(button);
+            }
 
             function appendMessage(message, sender, type = 'bubble') {
                 const messageDiv = document.createElement('div');

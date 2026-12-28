@@ -1,0 +1,21 @@
+// Casos de la función sin red, con Resend simulado. Uso desde la raíz, node pruebas/formulario-servidor.mjs
+import assert from 'node:assert/strict';
+let next; const sent=[];
+globalThis.fetch=async(u,o)=>{ sent.push(JSON.parse(o.body)); if(next==='caida') throw new TypeError('sin red'); return new Response(JSON.stringify(next.b),{status:next.s,headers:{'content-type':'application/json'}}); };
+const { default:h }=await import("../api/send-contact-form.js");
+console.error=()=>{};
+const call=async(body,over={})=>{ let out; const res={status(c){this.c=c;return this;},json(b){out=[this.c,b];return this;}}; const req={method:'POST',headers:{'content-type':'application/json; charset=utf-8'},body,...over}; if(over.lanza) Object.defineProperty(req,'body',{get(){throw new Error('Invalid JSON');}}); await h(req,res); return out; };
+const ok={s:200,b:{id:'abc'}}, bien={name:'Ana Pérez',email:'ana@correo.cl',phone:'+56 9 1111 2222'};
+let n=0; const t=async(nombre,f)=>{ sent.length=0; process.env.RESEND_API_KEY='re_x'; process.env.OWNER_EMAILS=' a@b.cl, c@d.cl ,'; next=ok; await f(); n++; console.log('✅',nombre); };
+await t('consulta buena',async()=>{ assert.deepEqual(await call(bien),[200,{ok:true}]); assert.deepEqual(sent[0].to,['a@b.cl','c@d.cl']); assert.equal(sent[0].reply_to,'ana@correo.cl'); assert.match(sent[0].from,/@dixdy\.cl>/); assert.match(sent[0].text,/Ana Pérez[\s\S]*1111 2222/); assert.equal(sent[0].html,undefined); });
+await t('Resend rechaza (403) y no dice enviado',async()=>{ next={s:403,b:{name:'validation_error',message:'x',statusCode:403}}; assert.deepEqual(await call(bien),[502,{ok:false}]); });
+await t('Resend responde sin id',async()=>{ next={s:200,b:{}}; assert.equal((await call(bien))[0],502); });
+await t('Resend caído',async()=>{ next='caida'; assert.equal((await call(bien))[0],502); });
+await t('sin llave o sin destinatario',async()=>{ delete process.env.OWNER_EMAILS; assert.equal((await call(bien))[0],503); process.env.OWNER_EMAILS='a@b.cl'; process.env.RESEND_API_KEY=' '; assert.equal((await call(bien))[0],503); assert.equal(sent.length,0); });
+await t('sin teléfono sale igual',async()=>{ assert.equal((await call({...bien,phone:''}))[0],200); assert.match(sent[0].text,/no lo dejó/); });
+await t('faltan datos o vienen raros',async()=>{ for(const b of [null,undefined,[],'x',{},{name:' ',email:'a@b.cl'},{name:'A',email:'sinarroba'},{name:'A'},{name:{},email:'a@b.cl'},{name:'x'.repeat(121),email:'a@b.cl'}]) assert.equal((await call(b))[0],400,JSON.stringify(b)); assert.equal(sent.length,0); });
+await t('JSON mal escrito',async()=>{ assert.equal((await call(null,{lanza:true}))[0],400); });
+await t('GET y otro tipo de contenido',async()=>{ assert.equal((await call(bien,{method:'GET'}))[0],405); assert.equal((await call(bien,{headers:{'content-type':'text/plain'}}))[0],415); assert.equal((await call(bien,{headers:{}}))[0],415); });
+await t('nombre con saltos y etiquetas',async()=>{ await call({...bien,name:'Ana\r\nBcc: x@y.cl <b>hola</b>'}); assert.ok(!/[\r\n]/.test(sent[0].subject)); assert.match(sent[0].text,/Nombre: Ana Bcc/); });
+await t('correo raro no bota la consulta',async()=>{ assert.equal((await call({...bien,email:'ñandú@correo.cl'}))[0],200); assert.equal(sent[0].reply_to,undefined); });
+console.log(n,'de',n);
