@@ -80,7 +80,8 @@ La persona acaba de dejar su contacto. Antes de tu respuesta la página le muest
 
 const priceList = new Set(['150000', '300000', '15000']);
 
-const amounts = text => (text.match(/\$\s?\d[\d.,]*|\d[\d.,]*\s?(?:mil\b|pesos|clp|lucas|uf\b)/gi) || [])
+// Cuenta "$150.000", "$150 mil", "150 lucas", "2 UF" y también "315.000" sin signo peso.
+const amounts = text => (text.match(/\$\s?\d[\d.,]*(?:\s?(?:mil\b|lucas))?|\d[\d.,]*\s?(?:mil\b|pesos|clp|lucas|uf\b)|\d{1,3}(?:\.\d{3})+/gi) || [])
   .map(item => {
     const digits = item.replace(/\D/g, '');
     return /mil\b|lucas/i.test(item) ? `${digits}000` : digits;

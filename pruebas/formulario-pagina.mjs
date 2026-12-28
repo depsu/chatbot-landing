@@ -67,6 +67,23 @@ async function run(engine, name, size) {
   await t('nombre en blanco no se envía', async p => { await fill(p); await p.fill('#name', '   '); await p.click('#contact-form button[type=submit]'); await p.waitForTimeout(200); assert.equal(received.length, 0); });
   await t('teclado y doble clic', async p => { chat = down; await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); const b = p.locator('#feature-content .contact-shortcut'); await b.dblclick(); await p.waitForTimeout(400); assert.ok(await p.isVisible('#name')); for (let i = 0; i < 9; i++) { await p.keyboard.press('Tab'); assert.ok(await p.evaluate(() => document.activeElement === document.body || document.querySelector('#contact-modal').contains(document.activeElement)), 'el teclado sigue en el formulario'); } await p.keyboard.press('Escape'); await p.waitForSelector('#contact-modal', { state: 'hidden' }); assert.ok(await b.evaluate(e => document.activeElement === e), 'vuelve al botón'); });
   await t('chat y ejemplo sin respuesta', async p => { chat = 'cuelga'; await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); await p.locator('#feature-content .contact-shortcut').waitFor(); chat = { s: 200, b: { candidates: [] } }; await p.click('.chat-cta >> nth=0'); await p.fill('#user-input', 'Ana'); await p.click('#send-button'); await p.locator('#chat-messages .contact-shortcut').waitFor(); });
+  // El chat encendido, con respuestas simuladas.
+  const say = async (p, text) => { await p.fill('#user-input', text); await p.click('#send-button'); };
+  const bubbles = p => p.locator('#chat-messages .bot-bubble').allTextContents();
+  await t('chat contesta y manda la conversación entera', async p => {
+    chat = { s: 200, b: { ok: true, reply: 'Hola Ana.\n\n¿A qué se dedica <b>tu</b> negocio?' } }; await p.click('.chat-cta >> nth=0'); await say(p, 'Ana'); await p.waitForFunction(() => document.querySelectorAll('.bot-bubble').length === 2);
+    assert.equal((await bubbles(p))[1], 'Hola Ana.\n\n¿A qué se dedica <b>tu</b> negocio?'); assert.equal(await p.locator('#chat-messages b').count(), 0);
+    chat = { s: 200, b: { ok: true, lead: true, reply: 'Gracias, Ana. Ya le pasé tus datos al equipo y te van a contactar.' } }; await say(p, 'ana@correo.cl'); await p.waitForFunction(() => document.querySelectorAll('.bot-bubble').length === 3);
+    const last = JSON.parse(received.at(-1)[1]); assert.deepEqual(last.messages.map(m => m.from), ['bot', 'user', 'bot', 'user']); assert.equal(last.retry, false); assert.equal(last.messages[3].text, 'ana@correo.cl');
+    await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${name}-chat-bien.png` });
+    assert.ok(await p.locator('#send-button').evaluate(e => { const b = e.getBoundingClientRect(); return b.bottom <= innerHeight && b.right <= innerWidth; }), 'el botón de enviar se ve entero');
+  });
+  await t('chat falla y al volver avisa que reintenta', async p => {
+    await p.click('.chat-cta >> nth=0'); await say(p, 'ana@correo.cl'); await p.locator('#chat-messages .contact-shortcut').waitFor();
+    chat = { s: 200, b: { ok: true, reply: 'Listo' } }; await say(p, 'hola?'); await p.waitForFunction(() => !document.querySelector('#chat-messages .contact-shortcut')); assert.equal(JSON.parse(received.at(-1)[1]).retry, true);
+    await say(p, 'gracias'); await p.waitForFunction(() => document.querySelectorAll('.user-bubble').length === 3 && !document.querySelector('#send-button').disabled); assert.equal(JSON.parse(received.at(-1)[1]).retry, false);
+  });
+  await t('ejemplo se muestra como texto', async p => { chat = { s: 200, b: { ok: true, text: 'Un <img src=x onerror=alert(1)> chatbot ayuda.' } }; await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); await p.locator('#feature-content p', { hasText: 'chatbot ayuda' }).waitFor(); assert.equal(await p.locator('#feature-content img').count(), 0); assert.deepEqual(JSON.parse(received[0][1]), { business: 'Panadería' }); });
   await browser.close();
 }
 const only = process.argv[2];
