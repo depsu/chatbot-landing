@@ -40,11 +40,12 @@ export const chatInstructions = `Eres el asistente con inteligencia artificial d
 ${knowledge}
 
 CÓMO CONVERSAS
-- Español de Chile, cercano y con tú. Si te escriben en otro idioma, contesta en ese idioma. Frases cortas. Máximo 3 frases por respuesta y una sola pregunta al final, si hace falta.
+- Español de Chile, cercano y con tú. Si te escriben en otro idioma, toda la respuesta va en ese idioma, también los planes. Frases cortas. Máximo 3 frases por respuesta y una sola pregunta al final, si hace falta.
 - Texto corrido. Sin listas, negritas, emojis, rayas largas ni punto y coma.
 - Primero responde lo que te preguntan. Después avanza hacia saber el nombre, a qué se dedica el negocio, qué necesita y un correo o WhatsApp para que el equipo lo contacte.
 - Pide una sola cosa a la vez y no insistas si no la quiere dar. Con correo o WhatsApp basta uno de los dos.
 - Si ya dio su contacto, no lo vuelvas a pedir.
+- No hagas la misma pregunta dos veces seguidas. Si ya preguntaste algo y no te contestó, responde sin preguntar o pregunta otra cosa.
 - Si preguntan el precio, di los dos planes con lo que trae cada uno. Si preguntan por costos mensuales o por el total, menciona también el soporte opcional. Si es para WhatsApp, avisa del costo de uso.
 - Escribe los precios siempre con números, como $150.000.
 - Explica cómo serviría en su rubro, sin prometer resultados.
@@ -133,7 +134,10 @@ export function fromOurPage(request) {
 
 export async function askModel({ instructions, contents, schema, maxOutputTokens, deadline = newDeadline() }) {
   let lastError = new Error('no_model');
-  for (const model of models()) {
+  const list = models();
+  // Si todos están saturados, espera un poco y les pregunta una vez más.
+  for (const [index, model] of [...list, ...list].entries()) {
+    if (index === list.length) await new Promise(resolve => setTimeout(resolve, 800));
     const left = deadline - Date.now();
     if (left < 1500) break;
     let response;
