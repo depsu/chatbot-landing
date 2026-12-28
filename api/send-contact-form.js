@@ -1,18 +1,6 @@
-import { Resend } from 'resend';
+import { cleanText, sendToTeam } from './_correo.js';
 
 const limits = { name: 120, email: 254, phone: 50 };
-
-// La cuenta de envío es la de DIXDY, con dixdy.cl verificado. Con onboarding@resend.dev, Resend solo entrega
-// al dueño de la cuenta y rechaza a cualquier otro destinatario.
-const sender = 'Formulario AutomatizaWeb <contacto@dixdy.cl>';
-
-// Solo una dirección simple sirve para responder directo. Sin nombre, comas, comillas ni signos < >.
-const replyAddress = /^[a-z0-9_%+-]+(?:\.[a-z0-9_%+-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
-
-// Un texto pegado desde Word o un PDF puede traer signos que no se ven. Se limpian y la consulta sale igual.
-function cleanText(value) {
-  return value.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
-}
 
 function readInquiry(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
@@ -57,31 +45,12 @@ export default async function handler(request, response) {
   }
   if (!fields) return response.status(400).json({ ok: false });
 
-  const recipientList = (process.env.OWNER_EMAILS || '').split(',').map(item => item.trim()).filter(Boolean);
-  if (!process.env.RESEND_API_KEY?.trim() || !recipientList.length) {
-    console.error('send-contact-form not configured');
-    return response.status(503).json({ ok: false });
-  }
-
-  try {
-    const resend = new Resend(process.env.RESEND_API_KEY);
-    const { data, error } = await resend.emails.send({
-      from: sender,
-      to: recipientList,
-      // Si el correo no calza, la consulta sale igual y solo falta el botón Responder directo.
-      ...(replyAddress.test(fields.email) && { replyTo: fields.email }),
-      subject: inquirySubject(fields),
-      text: inquiryText(fields)
-    });
-    // El servicio puede rechazar el envío sin lanzar una excepción.
-    if (error || typeof data?.id !== 'string' || !data.id.trim()) {
-      // El mensaje del proveedor puede traer correos, por eso solo se anota el tipo de falla.
-      console.error('send-contact-form rejected:', error?.name || 'no_id');
-      return response.status(502).json({ ok: false });
-    }
-    return response.status(200).json({ ok: true });
-  } catch (error) {
-    console.error('send-contact-form failed:', error?.name || 'unknown');
-    return response.status(502).json({ ok: false });
-  }
+  const status = await sendToTeam({
+    label: 'send-contact-form',
+    senderName: 'Formulario AutomatizaWeb',
+    replyTo: fields.email,
+    subject: inquirySubject(fields),
+    text: inquiryText(fields)
+  });
+  return response.status(status).json({ ok: status === 200 });
 }

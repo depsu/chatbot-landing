@@ -2,6 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
   "trailingSlash": false,
+  "functions": {
+    "api/chat.js": { "maxDuration": 20 },
+    "api/generate-description.js": { "maxDuration": 20 }
+  },
   "redirects": [
     { "source": "/blog/index.html", "destination": "/blog", "permanent": true },
     { "source": "/index.html", "destination": "/", "permanent": true },
