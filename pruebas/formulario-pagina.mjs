@@ -9,15 +9,15 @@ import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || path.join(os.homedir(), '.npm/_npx/6bcb61ec6d5aea22/node_modules/playwright-core'));
 const root = path.resolve(import.meta.dirname, '../public');
 const shots = path.resolve(import.meta.dirname, 'capturas'); fs.mkdirSync(shots, { recursive: true });
-let form = { s: 200, b: { ok: true } }; let received = [];
+let form = { s: 200, b: { ok: true } }; const down = { s: 500, b: { message: 'x' } }; let chat = down; let received = [];
 const server = http.createServer((q, r) => {
   const url = q.url.split('?')[0];
   if (url.startsWith('/api/')) {
     let raw = ''; q.on('data', c => raw += c).on('end', () => {
       received.push([url, raw]);
-      const a = url === '/api/send-contact-form' ? form : { s: 500, b: { message: 'x' } };
+      const a = url === '/api/send-contact-form' ? form : chat;
       if (a === 'cuelga') return;
-      r.writeHead(a.s, { 'content-type': 'application/json' }); r.end(typeof a.b === 'string' ? a.b : JSON.stringify(a.b));
+      setTimeout(() => { r.writeHead(a.s, { 'content-type': 'application/json' }); r.end(typeof a.b === 'string' ? a.b : JSON.stringify(a.b)); }, a.wait || 0);
     }); return;
   }
   const f = path.join(root, url === '/' ? 'index.html' : path.extname(url) ? url : url + '.html');
@@ -34,7 +34,7 @@ async function run(engine, name, size) {
     await ctx.route(u => !u.href.startsWith(base), x => x.abort());
     // La espera de 15 segundos se acorta para no alargar la prueba.
     await ctx.addInitScript(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 15000 ? 1200 : ms, ...a); });
-    const page = await ctx.newPage(); page.setDefaultTimeout(6000); received = [];
+    const page = await ctx.newPage(); page.setDefaultTimeout(6000); received = []; chat = down;
     try { await page.goto(base, { waitUntil: 'domcontentloaded' }); await f(page); ok++; console.log('✅', name, label); }
     catch (e) { bad++; console.log('❌', name, label, String(e.message).split('\n')[0]); await page.screenshot({ path: `${shots}/falla-${name}-${bad}.png` }).catch(() => {}); }
     await ctx.close();
@@ -62,6 +62,11 @@ async function run(engine, name, size) {
   await t('el servidor no contesta', async p => { form = 'cuelga'; await fill(p); await failed(p); });
   await t('chat caído lleva al formulario', async p => { await p.click('.chat-cta >> nth=0'); await p.fill('#user-input', 'Ana'); await p.click('#send-button'); const b = p.locator('#chat-messages .contact-shortcut'); await b.waitFor(); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${name}-chat.png` }); await b.click(); await p.waitForTimeout(350); await p.fill('#name', 'Ana'); await p.click('#name'); await p.fill('#user-input', 'otra').catch(() => {}); assert.equal(await p.locator('.contact-shortcut').count(), 1); });
   await t('ejemplo caído lleva al formulario', async p => { await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); const b = p.locator('#feature-content .contact-shortcut'); await b.waitFor(); await b.click(); await p.waitForTimeout(350); await p.click('#name'); });
+  await t('cierra mientras envía y falla', async p => { form = { s: 502, b: { ok: false }, wait: 1900 }; await fill(p); await p.click('#contact-form button[type=submit]'); await p.waitForTimeout(300); await p.click('#close-modal-btn'); await p.waitForTimeout(400); assert.ok(await p.isHidden('#contact-modal'), 'se cerró'); await p.waitForSelector('#contact-failure:not([hidden])'); await p.waitForTimeout(400); assert.ok(await p.isVisible('#contact-whatsapp')); });
+  await t('no se cambia lo escrito mientras envía', async p => { form = { s: 502, b: { ok: false }, wait: 500 }; await fill(p); await p.click('#contact-form button[type=submit]'); assert.equal(await p.locator('#email').evaluate(e => e.readOnly), true); await p.waitForSelector('#contact-failure:not([hidden])'); await p.fill('#email', 'otra@correo.cl'); });
+  await t('nombre en blanco no se envía', async p => { await fill(p); await p.fill('#name', '   '); await p.click('#contact-form button[type=submit]'); await p.waitForTimeout(200); assert.equal(received.length, 0); });
+  await t('teclado y doble clic', async p => { chat = down; await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); const b = p.locator('#feature-content .contact-shortcut'); await b.dblclick(); await p.waitForTimeout(400); assert.ok(await p.isVisible('#name')); for (let i = 0; i < 9; i++) { await p.keyboard.press('Tab'); assert.ok(await p.evaluate(() => document.activeElement === document.body || document.querySelector('#contact-modal').contains(document.activeElement)), 'el teclado sigue en el formulario'); } await p.keyboard.press('Escape'); await p.waitForSelector('#contact-modal', { state: 'hidden' }); assert.ok(await b.evaluate(e => document.activeElement === e), 'vuelve al botón'); });
+  await t('chat y ejemplo sin respuesta', async p => { chat = 'cuelga'; await p.fill('#business-type', 'Panadería'); await p.click('#generate-description'); await p.locator('#feature-content .contact-shortcut').waitFor(); chat = { s: 200, b: { candidates: [] } }; await p.click('.chat-cta >> nth=0'); await p.fill('#user-input', 'Ana'); await p.click('#send-button'); await p.locator('#chat-messages .contact-shortcut').waitFor(); });
   await browser.close();
 }
 const only = process.argv[2];
