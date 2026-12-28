@@ -981,15 +981,15 @@
     <div id="contact-modal"
         class="modal fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center p-4 z-50 hidden opacity-0"
         style="z-index:1001"><!-- sobre el botón del chat, que usa 1000 -->
-        <div style="max-height:100%;overflow-y:auto"
+        <div style="max-height:100%;overflow-y:auto;outline:none" role="dialog" aria-modal="true" aria-labelledby="contact-title" tabindex="-1"
             class="bg-gray-900 border border-gray-800 rounded-2xl p-8 max-w-md w-full relative transform scale-95 transition-transform duration-300">
-            <button id="close-modal-btn" class="absolute top-4 right-4 text-gray-500 hover:text-white">&times;</button>
-            <h3 class="text-2xl font-bold text-white mb-2">Agendar una Llamada</h3>
+            <button id="close-modal-btn" type="button" aria-label="Cerrar" class="absolute top-4 right-4 text-gray-500 hover:text-white">&times;</button>
+            <h3 id="contact-title" class="text-2xl font-bold text-white mb-2">Agendar una Llamada</h3>
             <p class="text-gray-400 mb-6">Déjanos tus datos y nos pondremos en contacto a la brevedad.</p>
             <form id="contact-form">
                 <div class="mb-4">
                     <label for="name" class="block text-sm font-medium text-gray-300 mb-1">Nombre</label>
-                    <input type="text" id="name" name="name" required maxlength="120" autocomplete="name"
+                    <input type="text" id="name" name="name" required pattern=".*\S.*" title="Escribe tu nombre" maxlength="120" autocomplete="name"
                         class="w-full p-3 bg-gray-800 border border-gray-700 rounded-md focus:ring-purple-500 focus:border-purple-500 text-white placeholder-gray-500">
                 </div>
                 <div class="mb-6">
@@ -1021,6 +1021,24 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
+            // Si el servidor no contesta en 15 segundos, la persona no se queda esperando.
+            async function postJson(url, body) {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 15000);
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body),
+                        signal: controller.signal
+                    });
+                    if (!response.ok) throw new Error(`${url} respondió ${response.status}`);
+                    return await response.json();
+                } finally {
+                    clearTimeout(timer);
+                }
+            }
+
             // --- Lógica de la DEMO (Sección "producto") ---
             const generateButton = document.getElementById('generate-description');
             const generateLoader = document.getElementById('generate-loader');
@@ -1041,15 +1059,7 @@
                 try {
                     let chatHistory = [{ role: "user", parts: [{ text: prompt }] }];
                     const payload = { contents: chatHistory };
-                    const apiKey = "";
-                    const apiUrl = '/api/generate-description';
-                    const response = await fetch(apiUrl, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
-                    if (!response.ok) throw new Error(`API error with status: ${response.status}`);
-                    const result = await response.json();
+                    const result = await postJson('/api/generate-description', payload);
                     if (result.candidates && result.candidates[0]?.content?.parts[0]?.text) {
                         const text = result.candidates[0].content.parts[0].text;
                         featureContent.innerHTML = `<p class="text-gray-300 text-lg">${text.replace(/\n/g, '<br>')}</p>`;
@@ -1155,17 +1165,33 @@
             const chatCTAs = document.querySelectorAll('.chat-cta');
 
             // Modal Logic
-            const openModal = () => {
+            const behindModal = [...document.body.children].filter(element => element !== modal);
+            let modalOpenedAt = 0;
+            let modalOpener = null;
+            let hideTimer;
+            const openModal = (event) => {
+                clearTimeout(hideTimer);
+                if (!modalOpenedAt) {
+                    modalOpenedAt = Date.now();
+                    // Safari no deja el foco en el botón que se tocó, por eso se toma del evento.
+                    modalOpener = event?.currentTarget || document.activeElement;
+                }
                 modal.classList.remove('hidden');
+                // Con el formulario abierto, el teclado no recorre la página de atrás.
+                behindModal.forEach(element => { element.inert = true; });
+                modalContent.focus({ preventScroll: true });
                 setTimeout(() => {
                     modal.classList.add('opacity-100');
                     modalContent.classList.add('scale-100');
                 }, 10);
             };
             const closeModal = () => {
+                modalOpenedAt = 0;
                 modal.classList.remove('opacity-100');
                 modalContent.classList.remove('scale-100');
-                setTimeout(() => modal.classList.add('hidden'), 300);
+                behindModal.forEach(element => { element.inert = false; });
+                modalOpener?.focus?.({ preventScroll: true });
+                hideTimer = setTimeout(() => modal.classList.add('hidden'), 300);
             };
 
             openModalBtn.addEventListener('click', openModal);
@@ -1173,11 +1199,15 @@
                 e.preventDefault();
                 const contactSection = document.getElementById('contacto');
                 if (contactSection) contactSection.scrollIntoView({ behavior: 'smooth' });
-                openModal(); // Also open modal when nav contact is clicked
+                openModal(e); // Also open modal when nav contact is clicked
             });
             closeModalBtn.addEventListener('click', closeModal);
             modal.addEventListener('click', (e) => {
-                if (e.target === modal) closeModal();
+                // El segundo clic de un doble clic cae en el fondo y cerraría lo que recién se abrió.
+                if (e.target === modal && Date.now() - modalOpenedAt > 500) closeModal();
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && modalOpenedAt) closeModal();
             });
             const contactFailure = document.getElementById('contact-failure');
             const contactWhatsapp = document.getElementById('contact-whatsapp');
@@ -1211,25 +1241,19 @@
                 // Mostrar estado de carga
                 contactFailure.hidden = true;
                 submitButton.disabled = true;
+                // Lo que se cambiara durante el envío se perdería, por eso los campos esperan.
+                const fields = contactForm.querySelectorAll('input');
+                fields.forEach(field => { field.readOnly = true; });
                 submitButton.innerHTML = '<div class="loader mx-auto"></div>';
 
-                // Si el servidor no contesta en 15 segundos, la persona no se queda esperando.
-                const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), 15000);
                 let accepted = false;
                 try {
-                    const response = await fetch('/api/send-contact-form', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(readContact()),
-                        signal: controller.signal
-                    });
                     // Solo cuenta como enviado si el servidor confirma que el correo salió.
-                    accepted = response.ok && (await response.json())?.ok === true;
+                    accepted = (await postJson('/api/send-contact-form', readContact()))?.ok === true;
                 } catch (error) {
                     console.error('Error en el formulario de contacto:', error);
                 } finally {
-                    clearTimeout(timer);
+                    fields.forEach(field => { field.readOnly = false; });
                     submitButton.disabled = false;
                     submitButton.innerHTML = originalButtonText;
                 }
@@ -1243,6 +1267,8 @@
                 }
 
                 updateContactWhatsapp();
+                // Si la persona cerró la ventana mientras se enviaba, se vuelve a abrir para que se entere.
+                openModal();
                 contactFailure.hidden = false;
                 contactFailure.focus();
             });
@@ -1343,22 +1369,11 @@
             }
 
             async function callGemini(payload) {
-                const apiKey = "";
-                const apiUrl = '/api/chat';
-                const response = await fetch(apiUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                if (!response.ok) {
-                    const errorDetails = await response.text();
-                    throw new Error(`Error en la API: ${response.status}. Detalles: ${errorDetails}`);
-                }
-                const result = await response.json();
+                const result = await postJson('/api/chat', payload);
                 if (result.candidates && result.candidates[0]?.content?.parts?.[0]?.text) {
                     return result.candidates[0].content.parts[0].text.trim();
                 } else {
-                    return "No he podido procesar eso. ¿Podemos intentarlo de nuevo?";
+                    throw new Error('Respuesta vacía del chat');
                 }
             }
 
