@@ -942,14 +942,14 @@
     </footer>
 
     <!-- Contenedor del Chatbot Funcional -->
-    <div id="chat-opener" class="chat-opener">
+    <button type="button" id="chat-opener" class="chat-opener" aria-label="Abrir el chat">
         <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"
             xmlns="http://www.w3.org/2000/svg">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                 d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z">
             </path>
         </svg>
-    </div>
+    </button>
 
     <div id="chat-window" class="chat-window">
         <div class="chat-header">
@@ -1018,22 +1018,22 @@
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             // Si el servidor no contesta en 15 segundos, la persona no se queda esperando.
-            async function postJson(url, body) {
+            async function readJson(url, options, waitMs) {
                 const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), 15000);
+                const timer = setTimeout(() => controller.abort(), waitMs);
                 try {
-                    const response = await fetch(url, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(body),
-                        signal: controller.signal
-                    });
+                    const response = await fetch(url, { ...options, signal: controller.signal });
                     if (!response.ok) throw new Error(`${url} respondió ${response.status}`);
                     return await response.json();
                 } finally {
                     clearTimeout(timer);
                 }
             }
+            const postJson = (url, body) => readJson(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            }, 15000);
 
             // --- Lógica de la DEMO (Sección "producto") ---
             const generateButton = document.getElementById('generate-description');
@@ -1165,7 +1165,9 @@
             let modalOpenedAt = 0;
             let modalOpener = null;
             let hideTimer;
+            let modalRequests = 0;
             const openModal = (event) => {
+                modalRequests += 1;
                 clearTimeout(hideTimer);
                 if (!modalOpenedAt) {
                     modalOpenedAt = Date.now();
@@ -1270,7 +1272,16 @@
             });
 
             // Chatbot Logic
-            const openChat = () => {
+            // Si el chat está apagado o no contesta, todo lo que lo abre lleva directo al formulario.
+            const chatActive = readJson('/api/chat', {}, 3000).then(result => result?.active === true).catch(() => false);
+            const openChat = async (event) => {
+                const opener = event.currentTarget;
+                const request = modalRequests += 1;
+                if (!(await chatActive)) {
+                    // Si mientras tanto abrió el formulario por otro lado, no se abre de nuevo.
+                    if (request === modalRequests) openModal({ currentTarget: opener });
+                    return;
+                }
                 chatWindow.classList.add('open');
                 chatOpener.classList.add('hidden');
             };
@@ -1284,7 +1295,7 @@
             chatCTAs.forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     e.preventDefault();
-                    openChat();
+                    openChat(e);
                 });
             });
 
@@ -1327,7 +1338,7 @@
 
                 } catch (error) {
                     console.error("Error obteniendo respuesta del bot:", error);
-                    appendMessage("Ahora no puedo responder por aquí. Déjanos tus datos y te contactamos.", 'bot');
+                    appendMessage("Ahora no puedo responder por aquí. Con este botón nos dejas tus datos y te contactamos.", 'bot');
                     appendContactButton(chatMessages);
                     chatMessages.scrollTop = chatMessages.scrollHeight;
                 } finally {
