@@ -140,9 +140,9 @@ export default async function handler(request, response) {
   }
 
   if (!isLead) {
-    // Un número que no se sabe si es un teléfono, o un "@tienda", también se le manda al equipo. A la persona no se le dice que se avisó.
+    // Un número que no se sabe si es un teléfono, o un "@tienda", también se le manda al equipo. Lleva su propio tope para no gastar el del aviso de verdad. A la persona no se le dice que se avisó.
     const isDoubtful = !hasContact && countDoubtful(joinMessages(said)) > countDoubtful(joinMessages(said.slice(0, -pending)));
-    if (isDoubtful && !tooMany(request, { kind: 'aviso', limit: 8, windowMs: mailWindow })) {
+    if (isDoubtful && !tooMany(request, { kind: 'posible', limit: 2, windowMs: mailWindow })) {
       await sendToTeam({
         ...mail,
         subject: 'Posible interesado en el chat de AutomatizaWeb',

@@ -3,7 +3,7 @@
 // Acepta tildes para no cortar "maría@" en "a@", y también "ana arroba gmail punto com".
 // "ana@gmail" sin el .com también se avisa, porque el equipo lo puede completar.
 // "Mi Instagram es @tienda.cl", "tengo una tienda @flores.cl" y "vendo @ 10.000" no son correos.
-const emailPattern = /(?<![\p{L}\p{N}._%+-])(?:(?<=(?:correo|e-?mail|mail)\s+(?:es\s+)?)|(?!(?:es|en|mi|el|la|un|una|soy|somos|instagram|insta|ig|tiktok|facebook|cuenta|perfil|s[ií]g[a-zé]+)\s+(?:arroba|@)))[\p{L}\p{N}._%+-]+(?:@|\s@\s|\s@(?=gmail|hotmail|outlook|yahoo|live|icloud)|\s@(?<=(?:correo|mail)\s{1,3}(?:es\s{1,3})?[\p{L}\p{N}._%+-]{1,64}\s@)|\s@(?<=(?:^|\n)\s{0,3}[\p{L}\p{N}._%+-]{1,64}\s@)(?=[\p{L}\p{N}.-]+\s*(?:\n|$))|@\s(?=gmail|hotmail|outlook|yahoo|live|icloud)|\s+arroba\s+|\s?[([](?:at|arroba)[)\]]\s?)(?!\d[\d.,]*(?:\s|$))(?:[\p{L}\p{N}-]+(?:(?:\.|,(?=(?:com|cl|net|org)(?!\p{L}))|\s+punto\s+)[\p{L}\p{N}-]+)+|(?:gmail|hotmail|outlook|yahoo|icloud)(?!\p{L}))/giu;
+const emailPattern = /(?<![\p{L}\p{N}._%+-])(?:(?<=(?:correo|e-?mail|mail)\s+(?:es\s+)?)|(?!(?:hola|buenas|de|es|en|mi|el|la|un|una|soy|somos|instagram|insta|ig|tiktok|facebook|cuenta|perfil|s[ií]g[a-zé]+)\s+(?:arroba|@)))[\p{L}\p{N}._%+-]+(?:@|\s@\s|\s@(?=gmail|hotmail|outlook|yahoo|live|icloud)|\s@(?<=(?:correo|mail)\s{1,3}(?:es\s{1,3})?[\p{L}\p{N}._%+-]{1,64}\s@)|\s@(?<=(?:^|\n)\s{0,3}[\p{L}\p{N}._%+-]{1,64}\s@)(?=[\p{L}\p{N}.-]+\s*(?:\n|$))|@\s(?=gmail|hotmail|outlook|yahoo|live|icloud)|\s+arroba\s+|\s?[([](?:at|arroba)[)\]]\s?)(?!\d[\d.,]*(?:\s|$))(?:[\p{L}\p{N}-]+(?:(?:\.|,(?=(?:com|cl|net|org)(?!\p{L}))|\s+punto\s+)[\p{L}\p{N}-]+)+|(?:gmail|hotmail|outlook|yahoo|icloud)(?!\p{L}))/giu;
 
 // Sin saltos de línea, para no juntar números de dos mensajes.
 const space = ' \\t\\u00a0';
@@ -25,7 +25,9 @@ const phonePattern = new RegExp(`(?<!\\d|\\$\\s?|\\d\\.)(?:${[
 
 // "15.000.000", "950000000" y "2000-3000" son cantidades. "912.345.678" y "222.345.678" son teléfonos.
 const amount = /^(?:\d{1,2}(?:\.\d{3})+|\d{3}(?:\.\d{3})*\.000|\d+0{5})$/;
-const range = /^(?:\d{1,2}00\D?){2,}$|^(?:\d{1,4}0\D{1,3})+\d{1,4}0$/;
+// Con tope, porque sin él un mensaje de puros ceros deja pegado el servidor.
+const range = /^(?:\d{1,2}00\D?){2,6}$|^(?:\d{1,4}0\D{1,3}){1,6}\d{1,4}0$/;
+const prices = /^\d{1,3}(?:\.\d{3})+(?:[^\d.]{1,3}\d{1,3}(?:\.\d{3})+){1,9}$/;
 // Un pedido "20261228" es una fecha.
 const dayCode = /^20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
 const companyRut = /^7[6-8]\.?\d{3}\.?\d{3}-?\d$/;
@@ -61,11 +63,12 @@ export function findPhones(text) {
 const loose = `(?<!\\d)\\d(?:${gap}\\d){7,}(?!\\d)`;
 const looseNumber = new RegExp(loose, 'g');
 const doubtful = new RegExp(`${loose}|@\\s?[\\p{L}\\d_.]{3,}|(?<!\\p{L})arroba(?!\\p{L})`, 'giu');
-const isDoubtful = value => !isOther(value) && (!amount.test(value) || /^9\d{8}$/.test(value.replace(/\D/g, '')));
+const isQuantity = value => [amount, range, prices].some(pattern => pattern.test(value));
+const isDoubtful = value => !isOther(value) && (!isQuantity(value) || /^9\d{8}$/.test(value.replace(/\D/g, '')));
 export const countDoubtful = text => (text.match(doubtful) || []).filter(item => isDoubtful(item.trim())).length;
 
 export const hideContact = text => text
   .replace(emailPattern, '[correo]')
   .replace(phonePattern, (item, at, whole) => (isPhone(item.trim(), whole.slice(0, at)) ? '[teléfono]' : item))
   .replace(longNumber, '[número]')
-  .replace(looseNumber, item => (isOther(item) || amount.test(item) || range.test(item) ? item : '[número]'));
+  .replace(looseNumber, item => (isOther(item) || isQuantity(item) ? item : '[número]'));

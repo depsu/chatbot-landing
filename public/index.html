@@ -1008,10 +1008,11 @@
                     clearTimeout(timer);
                 }
             }
-            const postJson = (url, body) => readJson(url, {
+            const postJson = (url, body, options = {}) => readJson(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
+                body: JSON.stringify(body),
+                ...options
             }, 15000);
 
             // --- Lógica de la DEMO (Sección "producto") ---
@@ -1291,24 +1292,21 @@
             let contactSent = false;
             let followUpReady = false;
             let followUpTimer;
-            const followUpBody = () => ({ messages: conversation.slice(-120), followUp: true });
-            const sendFollowUp = () => {
+            const sendFollowUp = async isLeaving => {
                 clearTimeout(followUpTimer);
                 if (!followUpReady) return;
-                // El navegador lo manda aunque la página se cierre. Si no lo acepta, queda para el próximo intento.
-                followUpReady = !navigator.sendBeacon('/api/chat', new Blob([JSON.stringify(followUpBody())], { type: 'application/json' }));
-            };
-            // Con la página abierta se puede esperar la respuesta. Si el correo no salió, se intenta de nuevo al salir.
-            const sendQuietFollowUp = async () => {
                 followUpReady = false;
                 try {
-                    if ((await postJson('/api/chat', followUpBody()))?.ok !== true) followUpReady = true;
+                    // Con keepalive el navegador termina de mandarlo aunque la página se cierre.
+                    const result = await postJson('/api/chat', { messages: conversation.slice(-120), followUp: true }, { keepalive: isLeaving });
+                    if (result?.ok !== true) throw new Error('El seguimiento no salió');
                 } catch {
+                    // Queda para el próximo intento.
                     followUpReady = true;
                 }
             };
-            window.addEventListener('pagehide', sendFollowUp);
-            document.addEventListener('visibilitychange', () => { if (document.hidden) sendFollowUp(); });
+            window.addEventListener('pagehide', () => sendFollowUp(true));
+            document.addEventListener('visibilitychange', () => { if (document.hidden) sendFollowUp(true); });
 
             chatForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
@@ -1345,7 +1343,7 @@
                     chatMessages.scrollTop = chatMessages.scrollHeight;
                 } finally {
                     toggleLoading(false);
-                    if (followUpReady) followUpTimer = setTimeout(sendQuietFollowUp, 120000);
+                    if (followUpReady) followUpTimer = setTimeout(() => sendFollowUp(false), 120000);
                 }
             });
 

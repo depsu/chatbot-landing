@@ -111,7 +111,7 @@ const planOrPrice = new RegExp(`${planWord.source}|${money.source}|\\d{1,3}\\.\\
 
 const anotherThing = /(?<!\p{L})(?:y|e|más|pero|además)\s+(?:(?:el|la|un|una|con|de)\s+)*(?:plan\s+)?$/iu;
 // "Por $300.000 tienes el chatbot y el soporte" sí pone los dos en el mismo precio.
-const brings = /(?<!\p{L})(?:tienes|inclu|tra(?:e|en)|vien)/iu;
+const brings = /(?<!\p{L})(?:tienes|inclu|tra(?:e|en)|vien|conect)/iu;
 
 // Cada precio tiene que calzar con su plan. "El Avanzado cuesta $15.000" no pasa.
 // Si la frase parte con el plan, el precio es del plan anterior. Si parte con el precio, es del que sigue.
@@ -176,9 +176,9 @@ const promisesTerms = reply => splitSentences(reply).some(sentence => !leavesOpe
 
 const aboutSupport = /soporte|support|mantenci[oó]n|mensual|cada mes/i;
 // La conexión con un CRM es del Avanzado.
-const crmInBasic = sentence => /esencial/i.test(sentence) && /\bcrm\b/i.test(sentence) && brings.test(sentence) && !/avanzado|(?<!\p{L})no(?!\p{L})/iu.test(sentence);
+const crmInBasic = sentence => /esencial/i.test(sentence) && /\bcrm\b/i.test(sentence) && brings.test(sentence) && !/avanzado|(?<!\p{L})(?:no|sin|menos)(?!\p{L})/iu.test(sentence);
 // Los planes se pagan una sola vez. "El Esencial cuesta $150.000 al mes" es falso.
-const planEachMonth = /(?:150|300)(?:[.,\s]?000|\s?mil|\s?lucas|\s?k)(?:\s+pesos)?(?:\s*\/\s*|\s+(?:(?:al|por|cada|todos los)\s+)?)(?:mes|mensual)/i;
+const planEachMonth = /(?<!(?<!\p{L})no\s(?:\p{L}+\s){1,3}\$?\s?)(?:150|300)(?:[.,\s]?000|\s?mil|\s?lucas|\s?k)(?:\s+pesos)?(?:\s*\/\s*|\s+(?:(?:al|por|cada|todos los)\s+)?)(?:mes|mensual)/iu;
 // "El chatbot cuesta $15.000 mensual" deja fuera lo que cuesta hacerlo.
 const botForSupport = sentence => /bot|\bplan\b/i.test(sentence) && !/soporte|support|manten|ajuste|monitoreo/i.test(sentence)
   && (prices => prices.includes(planPrices.soporte) && prices.every(price => price === planPrices.soporte))((sentence.match(money) || []).map(digits));
