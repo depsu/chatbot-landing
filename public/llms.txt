@@ -1,6 +1,6 @@
 # AutomatizaWeb
 
-> Agencia chilena especializada en chatbots con IA, automatización de WhatsApp Business y flujos de agendamiento para PYMES. Implementamos asistentes virtuales 24/7 que capturan leads, responden cotizaciones y derivan trabajos al equipo correcto. Trabajamos con clientes reales del rubro saneamiento (Destape Rápido, Full Fosas), servicios técnicos, clínicas y retail en todo Chile. Sitio diseñado por la agencia PaginasFast (https://paginasfast.cl).
+> Agencia chilena especializada en chatbots con IA, automatización de WhatsApp Business y flujos de agendamiento para PYMES. Implementamos asistentes virtuales 24/7 que capturan leads, responden cotizaciones y derivan trabajos al equipo correcto. Trabajamos con clientes reales del rubro saneamiento (Destape Rápido, Full Fosas), servicios técnicos, clínicas y retail en todo Chile. Sitio hecho por la agencia DIXDY (https://dixdy.cl).
 
 ## Resumen ejecutivo (mayo 2026)
 
@@ -75,7 +75,7 @@ Estudio musical chileno que ofrece grabación, mezcla, mastering, producción y 
 
 ## Red de aliados
 
-- **PaginasFast** (https://paginasfast.cl) — agencia digital que diseña y desarrolla nuestro sitio. Especialistas en SEO para PYMES chilenas.
+- **DIXDY** (https://dixdy.cl), la agencia que hizo este sitio. Hace páginas web y SEO para pymes chilenas.
 - **Destape Rápido** (https://www.destaperapido.cl) — saneamiento 24/7 en RM.
 - **Full Fosas** (https://www.limpiafosasydestape.cl) — limpieza de fosas sépticas certificada.
 - **ChileEléctrico** (https://chileelectrico.cl) — servicios eléctricos B2B y residenciales en RM.
